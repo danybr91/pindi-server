@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Pi-Telescope</title>
+<style>
+  :root {
+    --bg: #0b0f12; --panel: #1a2127; --panel2: #212b33;
+    --text: #e6edf3; --muted: #8b98a5; --accent: #38bdf8;
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+    --border: #2c3a44;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  header {
+    flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+    z-index: 40;
+  }
+  header h1 { font-size: 17px; margin: 0; }
+  #badges { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .badge.on { color: var(--ok); border-color: var(--ok); }
+  .badge.warn { color: var(--warn); border-color: var(--warn); }
+  .badge.err { color: var(--err); border-color: var(--err); }
+  #headerBtns { display: flex; gap: 8px; }
+
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 14px; font-size: 14px; cursor: pointer;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: #0e5f83; border-color: #0e5f83; }
+  button.stop { background: #7f2d2d; border-color: #7f2d2d; }
+  #btnOvToggle.on { border-color: var(--accent); color: var(--accent); }
+  .ic { width: 16px; height: 16px; fill: currentColor; vertical-align: -3px; margin-right: 6px; }
+
+  /* -------------------------------------------------------- escenario */
+  #stage {
+    flex: 1; position: relative; min-height: 0; background: #000; overflow: hidden;
+  }
+  #live, #liveMj {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; background: #000;
+  }
+
+  /* -------------------------------------------------------- overlays */
+  .ovl {
+    position: absolute; z-index: 5; pointer-events: none;
+    background: rgba(10,14,18,.58); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 10px; padding: 7px 10px; font-size: 13px; line-height: 1.45;
+    text-shadow: 0 1px 2px #000; backdrop-filter: blur(2px);
+  }
+  .ovl b { color: var(--text); font-weight: 600; }
+  body.ov-hidden .ovl { visibility: hidden; }
+  #ovBL { bottom: 10px; left: 10px; max-width: 250px; }
+  #ovBL .msg, #ovBL #ovRes, #ovBL #ovLive, #ovBL #ovClock {
+    overflow-wrap: anywhere;
+  }
+  #ovBR {
+    bottom: 10px; right: 10px; max-width: 230px;
+    pointer-events: auto; text-align: center;
+  }
+  #ovBR #ovTel span, #ovBR .msg { overflow-wrap: anywhere; }
+  #ovBR #telMsg { max-width: 210px; }
+
+  .dot {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--muted); vertical-align: 1px; margin-right: 5px;
+  }
+  .dot.on { background: var(--ok); }
+  .dot.err { background: var(--err); }
+  .mono { font-family: ui-monospace, monospace; font-size: 15px; color: var(--ok); }
+  .msg { font-size: 12px; min-height: 15px; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+
+  #ovBR #ovTel { display: flex; flex-direction: column; gap: 5px; align-items: center; margin-bottom: 6px; }
+  #ovBR #rateRow { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 4px 0; }
+  #ovBR select { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; font-size: 14px; }
+
+  #cruceta { display: grid; grid-template-columns: 46px 54px 46px; grid-template-rows: 46px 46px 46px; gap: 4px; }
+  #cruceta button { font-size: 17px; padding: 0; border-radius: 9px; }
+  #cruceta button.slew { background: #14303f; border-color: #1f5f7a; }
+  #cruceta button.slew:active { background: #1f7aa0; }
+  #cruceta #btn-n { grid-column: 2; grid-row: 1; }
+  #cruceta #btn-w { grid-column: 1; grid-row: 2; }
+  #cruceta #btn-stop { grid-column: 2; grid-row: 2; }
+  #cruceta #btn-e { grid-column: 3; grid-row: 2; }
+  #cruceta #btn-s { grid-column: 2; grid-row: 3; }
+
+  /* -------------------------------------------------------- paneles */
+  .drawer {
+    position: absolute; top: 0; bottom: 0; right: 0; z-index: 30;
+    width: min(400px, 94vw); background: var(--panel); border-left: 1px solid var(--border);
+    transform: translateX(102%); transition: transform .22s ease; overflow-y: auto;
+    padding: 14px; display: flex; flex-direction: column; gap: 12px; pointer-events: auto;
+  }
+  .drawer.open { transform: none; }
+  .drawer h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .drawer .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .drawer label { color: var(--muted); font-size: 13px; }
+  .drawer select, .drawer input[type=text] {
+    background: var(--panel2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 14px;
+  }
+
+  #logBox {
+    flex: 1; min-height: 0; width: 100%;
+    background: #0b0f12; color: #9febc0; font: 11.5px/1.5 ui-monospace, monospace;
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+    overflow: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  #logBox .err-line { color: var(--err); }
+  #logBox .warn-line { color: var(--warn); }
+  .drawer .close { margin-left: auto; padding: 4px 10px; }
+  .drawer hr { border: none; border-top: 1px solid var(--border); margin: 2px 0; }
+</style>
+</head>
+<body>
+<!-- iconos SVG reutilizables -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="ic-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="ic-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+  <symbol id="ic-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm-1 5h2v2h-2V7zm0 4h2v6h-2v-6z"/></symbol>
+  <symbol id="ic-tune" viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></symbol>
+  <symbol id="ic-log" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm1 8V4l5 6h-5z"/><path d="M8 13h8v2H8zm0 4h8v2H8zm0-8h3v2H8z"/></symbol>
+  <symbol id="ic-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+  <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 100 16c4.42 0 8-3.58 8-8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+</svg>
+
+<header>
+  <h1>Pi-Telescope</h1>
+  <div id="badges">
+    <span class="badge" id="bdStream">Directo: —</span>
+    <span class="badge" id="bdTelescope">Telescopio: —</span>
+  </div>
+  <div id="headerBtns">
+    <button class="primary" id="btnStreamToggle">
+      <svg class="ic" aria-hidden="true"><use id="icStreamToggle" href="#ic-play"></use></svg><span id="lblStreamToggle">Iniciar directo</span>
+    </button>
+    <button id="btnOvToggle" title="Mostrar/ocultar la información superpuesta"><svg class="ic" aria-hidden="true"><use href="#ic-info"></use></svg>Info</button>
+    <button id="btnOpenCtl" title="Controles"><svg class="ic" aria-hidden="true"><use href="#ic-tune"></use></svg>Controles</button>
+    <button id="btnOpenLog" title="Log"><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg>Log</button>
+  </div>
+</header>
+
+<main id="stage">
+  <video id="live" playsinline muted autoplay crossorigin="anonymous"></video>
+  <img id="liveMj" hidden alt="Directo" crossorigin="anonymous">
+
+  <!-- información superpuesta -->
+  <div class="ovl" id="ovBL">
+    <div><b><span class="dot" id="dotLive"></span> Directo</b></div>
+    <div id="ovRes">—</div>
+    <div id="ovLive"></div>
+    <div id="ovClock"></div>
+    <div class="msg" id="ovMsg"></div>
+  </div>
+
+  <div class="ovl" id="ovBR">
+    <div id="ovTel">
+      <span>RA <b class="mono" id="posRa">--:--:--</b></span>
+      <span>Dec <b class="mono" id="posDec">--° --</b></span>
+      <span id="slewState"></span>
+      <span id="telPort"></span>
+    </div>
+    <div id="rateRow">
+      <label for="rateSel">Vel</label>
+      <select id="rateSel"></select>
+    </div>
+    <div id="cruceta">
+      <button class="slew" id="btn-n" data-dir="n">▲</button>
+      <button class="slew" id="btn-w" data-dir="w">◀</button>
+      <button id="btn-stop">■</button>
+      <button class="slew" id="btn-e" data-dir="e">▶</button>
+      <button class="slew" id="btn-s" data-dir="s">▼</button>
+    </div>
+    <div class="msg" id="telMsg"></div>
+  </div>
+
+  <!-- panel de controles -->
+  <aside class="drawer" id="panelCtl">
+    <h2>Controles <button class="close" data-close="panelCtl">Cerrar</button></h2>
+
+    <div>
+      <label>Formato del directo (MJPG)</label>
+      <div class="row">
+        <select id="mjpgOpt"></select>
+      </div>
+      <div class="row">
+        <button class="primary" id="btnStreamStart">Iniciar</button>
+        <button id="btnStreamStop" disabled>Detener</button>
+      </div>
+      <div style="color:var(--muted);font-size:12px;margin-top:8px">
+        El botón <b>Iniciar</b> arranca el directo; también puede hacerse desde la
+        barra superior.
+      </div>
+    </div>
+
+    <hr>
+    <div>
+      <label>Telescopio</label>
+      <div style="color:var(--muted);font-size:12px;margin-top:6px">
+        Puerto serie: <code id="ctlTelPort">—</code>
+      </div>
+    </div>
+  </aside>
+
+  <!-- panel de log -->
+  <aside class="drawer" id="panelLog">
+    <h2>Log de errores <button class="close" data-close="panelLog">Cerrar</button></h2>
+    <div class="row">
+      <button id="btnLogRefresh">Actualizar</button>
+      <label><input type="checkbox" id="logErrOnly"> Solo errores</label>
+    </div>
+    <pre id="logBox">Cargando…</pre>
+    <div class="hint" style="color:var(--muted);font-size:12px">Fichero: <code id="logPath"></code>. Rotación automática (2 MB x3).</div>
+  </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const opts = {
+  mjpg: [{"width":1280,"height":720,"fps":30}]
+};
+let status = { state: "idle", rtsp: false };
+let streamBusy = false;
+let rate = 5;
+let hls = null;
+
+async function api(path, method = "GET", body) {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? {"Content-Type": "application/json"} : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data.data;
+}
+
+function fillSelect(sel, list, current) {
+  sel.innerHTML = "";
+  for (const o of list) {
+    const key = `${o.width}x${o.height} @ ${o.fps}fps`;
+    const el = document.createElement("option");
+    el.value = JSON.stringify(o);
+    el.textContent = key;
+    if (o.width === current.width && o.height === current.height && o.fps === current.fps) el.selected = true;
+    sel.appendChild(el);
+  }
+}
+
+async function loadOptions() {
+  try {
+    const data = await api("/api/camera-options");
+    if (data.mjpg && data.mjpg.length) opts.mjpg = data.mjpg;
+    fillSelect($("mjpgOpt"), opts.mjpg, opts.mjpg[0]);
+  } catch (e) { showMsg("ovMsg", e.message, true); }
+}
+
+function curOption(sel) {
+  return JSON.parse(sel.value);
+}
+
+function showMsg(id, text, isErr = false, clearAfter = 6000) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "msg " + (isErr ? "err" : "ok");
+  if (clearAfter) setTimeout(() => { el.textContent = ""; el.className = "msg"; }, clearAfter);
+}
+
+// ------------------------------------------------------------ estado
+function refreshStatus() {
+  api("/api/status").then(s => {
+    status = s;
+    const st = s.state;
+    const t = s.telescope || {};
+
+    const bd = $("bdStream");
+    if (st === "streaming") {
+      bd.className = "badge on";
+      bd.textContent = "Directo: Activo";
+    } else {
+      bd.className = "badge";
+      bd.textContent = "Directo: Apagado";
+    }
+
+    const bdT = $("bdTelescope");
+    if (t.available) {
+      bdT.className = "badge " + (t.error ? "warn" : "on");
+      bdT.textContent = "Telescopio: " + (t.error ? "¡!" : (t.mock ? "MOCK" : "OK"));
+      bdT.title = t.error || "";
+    } else {
+      bdT.className = "badge err";
+      bdT.textContent = "Telescopio: NO";
+      bdT.title = t.error || "";
+    }
+
+    $("dotLive").className = "dot " + (st === "streaming" ? "on" : "err");
+
+    const so = s.stream;
+    $("ovRes").textContent = so ? `${so.width}x${so.height} @ ${so.fps}fps` : "sin directo";
+    const ovLive = $("ovLive");
+    if (s.rtsp) { ovLive.style.display = ""; ovLive.textContent = "RTSP /live: activo"; }
+    else ovLive.style.display = "none";
+
+    if (s.last_error) showMsg("ovMsg", s.last_error, true, 0);
+    else if (st !== "streaming") $("ovMsg").textContent = "";
+
+    if (t.error) $("telMsg").textContent = t.error;
+    else $("telMsg").textContent = "";
+
+    const port = t.port || "";
+    $("telPort").textContent = port ? ("Puerto: " + port) : "";
+    $("ctlTelPort").textContent = port || "—";
+
+    const on = st === "streaming";
+    $("icStreamToggle").setAttribute("href", on ? "#ic-stop" : "#ic-play");
+    $("lblStreamToggle").textContent = on ? "Detener directo" : "Iniciar directo";
+    $("btnStreamToggle").className = "primary " + (on ? "stop" : "");
+    $("btnStreamToggle").disabled = streamBusy;
+    $("btnStreamStart").disabled = on || streamBusy;
+    $("btnStreamStop").disabled = !on;
+  }).catch(() => {});
+}
+
+// ------------------------------------------------------------ directo
+
+const HLS_URL = "http://" + location.hostname + ":8888/live/index.m3u8";
+
+function stopHls() {
+  if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+  const v = $("live");
+  v.pause(); v.removeAttribute("src"); v.load();
+  $("live").hidden = true;
+}
+
+function useMjpeg() {
+  stopHls();
+  $("live").hidden = true;
+  const img = $("liveMj");
+  img.src = "/stream/mjpeg";
+  img.hidden = false;
+}
+
+function playFeed() {
+  // Intenta reproducir el feed publicado en MediaMTX /live (HLS).
+  // Si no hay HLS disponible, usa el directo MJPEG del propio servidor.
+  $("liveMj").removeAttribute("src");
+  if (window.Hls && Hls.isSupported()) {
+    const h = new Hls();
+    hls = h;
+    const fallback = setTimeout(() => {
+      if (hls === h && $("live").readyState < 2) useMjpeg();
+    }, 6000);
+    h.on(Hls.Events.ERROR, (_e, data) => {
+      if (data.fatal) { clearTimeout(fallback); useMjpeg(); }
+    });
+    h.on(Hls.Events.MANIFEST_PARSED, () => { clearTimeout(fallback); });
+    h.loadSource(HLS_URL);
+    h.attachMedia($("live"));
+    $("live").hidden = false;
+  } else {
+    useMjpeg();
+  }
+}
+
+async function startStream() {
+  if (streamBusy) return;
+  streamBusy = true;
+  $("btnStreamToggle").disabled = true;
+  try {
+    await api("/api/stream/start", "POST", { mjpg: curOption($("mjpgOpt")) });
+    // Pequeña pausa para que el MediaSource anterior se desmonte del <video>
+    // antes de adjuntar la nueva sesión HLS (evita quedarse sin imagen).
+    await new Promise(r => setTimeout(r, 150));
+    playFeed();
+    refreshStatus();
+  } catch (e) { showMsg("ovMsg", e.message, true); }
+  finally { streamBusy = false; refreshStatus(); }
+}
+
+async function stopStream() {
+  if (streamBusy) return;
+  streamBusy = true;
+  $("btnStreamToggle").disabled = true;
+  stopHls();
+  $("liveMj").removeAttribute("src");
+  $("liveMj").hidden = true;
+  $("live").hidden = true;
+  try { await api("/api/stream/stop", "POST"); } catch (e) {}
+  finally { streamBusy = false; refreshStatus(); }
+}
+
+async function toggleStream() {
+  if (streamBusy) return;
+  if (status.state === "streaming") await stopStream();
+  else await startStream();
+}
+
+// ------------------------------------------------------------ telescopio
+
+function buildRateSelect() {
+  const sel = $("rateSel");
+  for (let r = 0; r <= 9; r++) {
+    const el = document.createElement("option");
+    el.value = r; el.textContent = r;
+    if (r === rate) el.selected = true;
+    sel.appendChild(el);
+  }
+  sel.addEventListener("change", () => setRate(parseInt(sel.value, 10)));
+}
+
+async function setRate(r) {
+  rate = r;
+  try { await api("/api/telescope/rate", "POST", { rate: r }); }
+  catch (e) { showMsg("telMsg", e.message, true); }
+}
+
+function bindSlew(btn) {
+  const dir = btn.dataset.dir;
+  const send = async (act) => {
+    try {
+      if (act === "down") await api("/api/telescope/move", "POST", { dir });
+      else await api("/api/telescope/stop", "POST");
+    } catch (e) { showMsg("telMsg", e.message, true); }
+  };
+  btn.addEventListener("pointerdown", e => { e.preventDefault(); send("down"); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev =>
+    btn.addEventListener(ev, () => send("up"))
+  );
+}
+
+async function refreshPosition() {
+  try {
+    const p = await api("/api/telescope/position");
+    $("posRa").textContent = p.ra;
+    $("posDec").textContent = p.dec;
+    const st = $("slewState");
+    if (p.slew === 1) { st.textContent = "moviendo…"; st.className = "warn"; }
+    else { st.textContent = "en reposo"; st.className = ""; }
+  } catch (e) { showMsg("telMsg", e.message, true); }
+}
+
+// ------------------------------------------------------------ log
+
+let logPending = false;
+
+async function loadLog() {
+  if (logPending) return;
+  logPending = true;
+  try {
+    const level = $("logErrOnly").checked ? "ERROR" : "";
+    const data = await api("/api/logs" + (level ? "?level=" + level : ""));
+    $("logPath").textContent = data.file || "";
+    const box = $("logBox");
+    const lines = (data.log || "").split("\n");
+    box.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (const ln of lines) {
+      const div = document.createElement("div");
+      div.textContent = ln;
+      if (ln.includes("| ERROR |")) div.className = "err-line";
+      else if (ln.includes("| WARNING |")) div.className = "warn-line";
+      frag.appendChild(div);
+    }
+    box.appendChild(frag);
+    box.scrollTop = box.scrollHeight;
+  } catch (e) {
+    $("logBox").textContent = "No se pudo leer el log: " + e.message;
+  } finally {
+    logPending = false;
+  }
+}
+
+// -------------------------------------------------------------- paneles
+
+function openDrawer(id) {
+  ["panelCtl", "panelLog"].forEach(p => $(p).classList.toggle("open", p === id));
+}
+
+function toggleOverlay() {
+  const hidden = document.body.classList.toggle("ov-hidden");
+  $("btnOvToggle").classList.toggle("on", hidden);
+  try { localStorage.setItem("ovHidden", hidden ? "1" : "0"); } catch (e) {}
+}
+
+// -------------------------------------------------------------- arranque
+
+$("btnStreamToggle").addEventListener("click", toggleStream);
+$("btnStreamStart").addEventListener("click", startStream);
+$("btnStreamStop").addEventListener("click", stopStream);
+$("btnOvToggle").addEventListener("click", toggleOverlay);
+$("btnOpenCtl").addEventListener("click", () => openDrawer("panelCtl"));
+$("btnOpenLog").addEventListener("click", () => {
+  const open = $("panelLog").classList.contains("open");
+  if (open) $("panelLog").classList.remove("open");
+  else openDrawer("panelLog");
+});
+document.querySelectorAll(".close").forEach(b =>
+  b.addEventListener("click", () => $(b.dataset.close).classList.remove("open"))
+);
+$("btn-stop").addEventListener("click", async () => {
+  try { await api("/api/telescope/stop", "POST"); } catch (e) {}
+});
+$("btnLogRefresh").addEventListener("click", loadLog);
+$("logErrOnly").addEventListener("change", loadLog);
+["btn-n", "btn-w", "btn-e", "btn-s"].forEach(id => bindSlew($(id)));
+
+function tickClock() {
+  const d = new Date();
+  $("ovClock").innerHTML = d.toLocaleDateString("es-ES") + "<br>" + d.toLocaleTimeString("es-ES");
+}
+
+try {
+  if (localStorage.getItem("ovHidden") === "1") {
+    document.body.classList.add("ov-hidden");
+    $("btnOvToggle").classList.add("on");
+  }
+} catch (e) {}
+
+loadOptions();
+buildRateSelect();
+refreshStatus();
+refreshPosition();
+loadLog();
+tickClock();
+setInterval(refreshStatus, 2000);
+setInterval(refreshPosition, 3000);
+setInterval(tickClock, 1000);
+setInterval(loadLog, 5000);
+</script>
+</body>
+</html>
