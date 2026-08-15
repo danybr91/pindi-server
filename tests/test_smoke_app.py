@@ -34,14 +34,28 @@ def main():
         assert r.status_code == code, (url, r.status_code)
         print("GET", url, "->", r.status_code)
 
-    # generador MJPEG: con un frame inyectado debe emitir un chunk multipart
+    # generador MJPEG: con un frame inyectado y el stream activo debe emitir un
+    # chunk multipart (el generador cierra cuando el stream está apagado)
     app.cam.latest_frame = b"\xff\xd8fake\xff\xd9"
+    app.cam.streaming = True
+    app.cam.connected = True
     resp = app.stream_mjpeg()
     gen = resp.response if not isinstance(resp.response, type(resp)) else iter(resp.response)
     chunk = next(iter(gen))
     assert chunk.startswith(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"), chunk[:60]
     assert chunk.endswith(b"\r\n")
     print("OK: generador /stream/mjpeg emite chunk multipart")
+
+    # ... y cierra cuando se apaga el stream
+    app.cam.streaming = False
+    resp = app.stream_mjpeg()
+    gen = resp.response if not isinstance(resp.response, type(resp)) else iter(resp.response)
+    try:
+        next(iter(gen))
+        assert False, "el generador no debería emitir con el stream apagado"
+    except StopIteration:
+        pass
+    print("OK: generador /stream/mjpeg cierra con el stream apagado")
 
     # errores de API sin dispositivo
     r = client.post("/api/camera/connect")

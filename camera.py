@@ -160,6 +160,8 @@ class CameraController:
         logger.info("Cámara conectada: %s", self.device)
 
     def disconnect(self):
+        if self.streaming:
+            self.stop_stream()
         prop = self.indi.get_property(self.device, CONNECTION)
         if prop is None:
             return

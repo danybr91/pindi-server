@@ -9,6 +9,7 @@ from werkzeug.exceptions import HTTPException
 
 import os
 import signal
+import time
 
 import camera
 import config
@@ -218,7 +219,17 @@ def api_camera_snapshot():
 @app.route("/stream/mjpeg")
 def stream_mjpeg():
     def gen():
+        # cierra la conexión si el stream se apaga (o la cámara se desconecta)
+        # durante más de ~3 s; así el navegador no se queda con el último frame
+        idle = 0.0
         while True:
+            if not (cam.streaming and cam.connected):
+                idle += 0.5
+                if idle >= 3.0:
+                    return
+                time.sleep(0.5)
+                continue
+            idle = 0.0
             frame = cam.wait_frame(timeout=3)
             if frame is None:
                 continue

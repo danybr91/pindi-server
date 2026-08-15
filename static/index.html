@@ -207,13 +207,25 @@ const fmtDur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/360
 // ------------------------------------------------------------- canvas / vista
 const view = $("view"), ctx = view.getContext("2d");
 const src = document.createElement("img");
-src.src = "/stream/mjpeg";
 let haveImg = false;
-src.onload = () => { haveImg = true; $("stageMsg").style.display = "none"; };
+let videoActive = false;
+src.onload = () => { haveImg = true; if (videoActive) $("stageMsg").style.display = "none"; };
+src.onerror = () => { haveImg = false; };
+function startVideo() {
+  videoActive = true;
+  $("stageMsg").style.display = "none";
+  src.src = "/stream/mjpeg?" + Date.now();
+}
+function stopVideo() {
+  videoActive = false;
+  haveImg = false;
+  ctx.clearRect(0, 0, view.width || innerWidth, view.height || innerHeight);
+  $("stageMsg").style.display = "";
+}
 function fit() {
   view.width = view.clientWidth || innerWidth;
   view.height = view.clientHeight || innerHeight;
-  if (haveImg && src.naturalWidth) ctx.drawImage(src, 0, 0, view.width, view.height);
+  if (videoActive && haveImg && src.naturalWidth) ctx.drawImage(src, 0, 0, view.width, view.height);
 }
 window.addEventListener("resize", deb(fit, 120));
 function setGamma(exp) {
@@ -221,10 +233,12 @@ function setGamma(exp) {
   f.setAttribute("exponent", exp);
 }
 function draw() {
-  if (haveImg && src.naturalWidth) {
+  if (videoActive && haveImg && src.naturalWidth) {
     const b = $("vBright").value, c = $("vContrast").value, s = $("vSat").value;
     ctx.filter = "url(#gamma) brightness(" + b + ") contrast(" + c + ") saturate(" + s + ")";
     ctx.drawImage(src, 0, 0, view.width, view.height);
+  } else if (!videoActive) {
+    ctx.clearRect(0, 0, view.width, view.height);
   }
   requestAnimationFrame(draw);
 }
@@ -423,6 +437,10 @@ async function poll() {
     $("camConnect").textContent = cam.connected ? "Desconectar" : "Conectar";
     $("camSnapshot").disabled = !cam.connected;
     $("camConnect").disabled = false;
+    const wantVideo = cam.connected && cam.streaming;
+    if (wantVideo !== videoActive) {
+      if (wantVideo) startVideo(); else stopVideo();
+    }
     if (lastCamConn !== cam.connected) { lastCamConn = cam.connected; loadDyn(); }
 
     const tel = s.telescope;
