@@ -1,0 +1,29 @@
+# Entorno de pruebas con Docker.
+#
+#   docker compose up --build
+#   abrir http://localhost:8080
+#
+# Servicios:
+#   indiserver:  indiserver + simuladores (cámara y telescopio). El video viaja
+#                como BLOB MJPEG por el puerto INDI 7624 (red interna).
+#   app:         servidor web Flask que habla INDI y sirve la interfaz.
+
+services:
+  indiserver:
+    build: .
+    command: ["python3", "entrypoint.py", "indiserver", "-p", "7624", "indi_simulator_ccd", "indi_simulator_telescope"]
+    restart: unless-stopped
+
+  app:
+    build: .
+    depends_on:
+      - indiserver
+    environment:
+      - INDI_HOST=indiserver
+      - INDI_PORT=7624
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./recordings:/app/recordings
+      - ./logs:/app/logs
+    restart: unless-stopped

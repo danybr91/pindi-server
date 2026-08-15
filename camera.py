@@ -1,8 +1,18 @@
-import re
-import shutil
-import signal
-import socket
-import subprocess
+"""Control de la cámara a través de INDI (sin V4L2, ffmpeg ni MediaMTX).
+
+El video en vivo llega como BLOB de la propiedad CCD1 (formato ".stream_jpg")
+por la conexión INDI. Para activarlo:
+
+  1. Conectar el dispositivo:   CONNECTION -> CONNECT
+  2. Encoder MJPEG:             CCD_STREAM_ENCODER -> MJPEG
+  3. Exposición por frame:      STREAMING_EXPOSURE / límite de fps en LIMITS
+  4. Arrancar el streaming:     CCD_VIDEO_STREAM -> STREAM_ON
+
+Las capturas individuales (snapshot) usan CCD_EXPOSURE y entregan el BLOB en
+formato "fits".
+"""
+
+import os
 import threading
 import time
 
@@ -11,355 +21,451 @@ from log import get_logger
 
 logger = get_logger("camera")
 
+CONNECTION = "CONNECTION"
+CONNECT_ELEM = "CONNECT"
+DISCONNECT_ELEM = "DISCONNECT"
 
-def _run_cmd(args):
-    try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=10)
-        return (p.stdout or "") + (p.stderr or "")
-    except Exception:
-        return ""
+CCD_EXPOSURE = "CCD_EXPOSURE"
+CCD_EXPOSURE_ELEM = "CCD_EXPOSURE_VALUE"
 
+STREAMING = "CCD_VIDEO_STREAM"
+STREAM_ON_ELEM = "STREAM_ON"
+STREAM_OFF_ELEM = "STREAM_OFF"
+STREAM_ENCODER = "CCD_STREAM_ENCODER"
+STREAM_EXPOSURE_PROP = "STREAMING_EXPOSURE"
+STREAM_EXPOSURE_ELEM = "STREAMING_EXPOSURE_VALUE"
+FPS_LIMIT_PROP = "LIMITS"
+FPS_LIMIT_ELEM = "LIMITS_PREVIEW_FPS"
 
-def _mediamtx_up(timeout=0.5):
-    """Comprueba si MediaMTX está aceptando conexiones RTSP."""
-    host = config.MEDIAMTX_HOST
-    port = config.MEDIAMTX_RTSP_PORT
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError as exc:
-        logger.info("MediaMTX no accesible en %s:%s (%s)", host, port, exc)
-        return False
+CCD_GAIN = "CCD_GAIN"
+CCD_OFFSET = "CCD_OFFSET"
+CCD_BINNING = "CCD_BINNING"
+CCD_FRAME = "CCD_FRAME"
+CCD_FRAME_TYPE = "CCD_FRAME_TYPE"
+CCD_TEMPERATURE = "CCD_TEMPERATURE"
+CCD_TEMPERATURE_ELEM = "CCD_TEMPERATURE_VALUE"
+CCD1 = "CCD1"
 
+# Si el stream no entrega frames en este tiempo (segundos) se reinicia solo.
+STREAM_STALL_TIMEOUT = 5.0
+_WATCHDOG_INTERVAL = 2.0
 
-def enumerate_camera_options():
-    """Devuelve {'mjpeg': [{width,height,fps}, ...]}.
+# Ajustes de la interfaz -> (propiedad INDI, elemento preferido). El nombre de
+# elemento depende del driver (p. ej. el simulador usa "GAIN"/"OFFSET" en vez
+# de "CCD_GAIN_VALUE"/"CCD_OFFSET_VALUE"); si el elemento preferido no existe se
+# usa el primero de la propiedad.
+NUMERIC_SETTINGS = {
+    "exposure": (CCD_EXPOSURE, CCD_EXPOSURE_ELEM),
+    "gain": (CCD_GAIN, "CCD_GAIN_VALUE"),
+    "offset": (CCD_OFFSET, "CCD_OFFSET_VALUE"),
+    "temperature": (CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM),
+}
 
-    Lee v4l2-ctl --list-formats-ext; si falla usa los valores por defecto.
-    """
-    if config.DEV_MODE:
-        return {
-            "mjpeg": [dict(config.DEFAULT_MJPEG)],
-        }
-
-    out = _run_cmd([config.V4L2_CTL, "--device", config.CAMERA_DEVICE, "--list-formats-ext"])
-    if not out.strip():
-        logger.warning(
-            "No se pudieron enumerar formatos con %s --device %s; se usan los valores "
-            "por defecto", config.V4L2_CTL, config.CAMERA_DEVICE
-        )
-        return {
-            "mjpeg": [dict(config.DEFAULT_MJPEG)],
-        }
-
-    results = {}
-    current_fmt = None
-    current_res = None
-
-    fmt_re = re.compile(r"(?:Pixel Format|\[\d+\])\s*:?\s*'?([A-Z0-9]+)'?")
-    res_re = re.compile(r"(?:Width/Height|Size)\s*:?\s*(?:Discrete)?\s*(\d+)[x/](\d+)")
-    fps_paren_re = re.compile(r"\(([0-9.]+)\s*fps\)")
-    interval_re = re.compile(
-        r"(?:Interval|Frame Interval)\s*:?\s*[^\d]*([0-9.]+)(?:\s*/\s*([0-9.]+))?"
-    )
-    fps_re = re.compile(r"(?:Frames per second|fps)\s*:?\s*([0-9.]+)")
-
-    def _add(current_fmt, width, height, fps):
-        for item in results[current_fmt]:
-            if (item["width"], item["height"]) == (width, height) and item["fps"] == fps:
-                return
-        results[current_fmt].append(
-            {"width": width, "height": height, "fps": fps}
-        )
-
-    for raw in out.splitlines():
-        line = raw.strip()
-        m = fmt_re.search(line)
-        if m:
-            current_fmt = m.group(1)
-            current_res = None
-            results.setdefault(current_fmt, [])
-            continue
-        if current_fmt is None:
-            continue
-        m = res_re.search(line)
-        if m:
-            current_res = (int(m.group(1)), int(m.group(2)))
-            continue
-        if current_res is None:
-            continue
-        m = fps_paren_re.search(line)
-        if m:
-            _add(current_fmt, current_res[0], current_res[1], round(float(m.group(1)), 3))
-            continue
-        m = interval_re.search(line)
-        if m:
-            if m.group(2):
-                fps = float(m.group(1)) / float(m.group(2))
-            else:
-                secs = float(m.group(1))
-                fps = round(1.0 / secs, 3) if secs > 0 else 0
-            if fps > 0:
-                _add(current_fmt, current_res[0], current_res[1], fps)
-            continue
-        m = fps_re.search(line)
-        if m:
-            _add(current_fmt, current_res[0], current_res[1], round(float(m.group(1)), 3))
-
-    mapping = {"MJPG": "mjpeg"}
-    out_opts = {}
-    for fourcc, items in results.items():
-        key = mapping.get(fourcc.upper(), fourcc.lower())
-        out_opts[key] = items
-
-    out_opts.setdefault("mjpeg", [dict(config.DEFAULT_MJPEG)])
-    return out_opts
+FRAME_TYPE_NAMES = ("FRAME_LIGHT", "FRAME_BIAS", "FRAME_DARK", "FRAME_FLAT")
 
 
-def _split_jpegs(data):
-    frames = []
-    while True:
-        soi = data.find(b"\xff\xd8")
-        if soi == -1:
-            break
-        eoi = data.find(b"\xff\xd9", soi + 2)
-        if eoi == -1:
-            break
-        frames.append(data[soi : eoi + 2])
-        data = data[eoi + 2 :]
-    return frames, data
+def _elem_name(prop, preferred):
+    """Elemento a usar: el preferido si existe, si no el primero."""
+    if preferred in prop.elements:
+        return preferred
+    if prop.elements:
+        return next(iter(prop.elements))
+    return None
 
 
-class CameraManager:
-    STATE_IDLE = "idle"
-    STATE_STREAMING = "streaming"
+class CameraError(Exception):
+    pass
 
-    def __init__(self):
-        self._lock = threading.Lock()
+
+class CameraController:
+    def __init__(self, indi, device=None):
+        self.indi = indi
+        self.device = device or config.CAMERA_DEVICE
+        self.latest_frame = None
+        self.last_frame_time = 0.0
+        self.last_frame_format = ""
         self._frame_cond = threading.Condition()
-        self._state = self.STATE_IDLE
-        self._stream_opts = None
-        self._rtsp = False
-        self._proc = None
-        self._reader = None
-        self._latest_frame = None
-        self._seq = 0
-        self._last_error = None
-        self._stopping = False
+        self.frame_listeners = []  # callables(bytes)
+        self.streaming = False
+        self._stream_requested = False
+        self.connected = False
+        self.last_error = ""
+        self._watchdog_stop = threading.Event()
+        self._watchdog_thread = None
+        self._stream_since = 0.0
+        indi.add_property_listener(self._on_property)
 
-    # ------------------------------------------------------------------ info
+    # --------------------------------------------------------- estado
 
-    def get_status(self):
-        with self._lock:
-            return {
-                "state": self._state,
-                "stream": self._stream_opts,
-                "rtsp": self._rtsp,
-                "last_error": self._last_error,
-            }
+    def _on_property(self, device, prop):
+        if device != self.device:
+            return
+        if prop.name == CONNECTION:
+            self.connected = prop.switch(CONNECT_ELEM)
+        elif prop.name == STREAMING:
+            was = self.streaming
+            self.streaming = prop.switch(STREAM_ON_ELEM)
+            if self.streaming and not was:
+                self._stream_since = time.time()
+        elif prop.name == CCD1 and prop.kind == "blob":
+            blob = prop.value(CCD1)
+            if blob:
+                self.latest_frame = blob
+                self.last_frame_time = time.time()
+                self.last_frame_format = (prop.get(CCD1).attrs or {}).get("format", "")
+                with self._frame_cond:
+                    self._frame_cond.notify_all()
+                for listener in self.frame_listeners:
+                    try:
+                        listener(blob)
+                    except Exception:
+                        logger.exception("Error en listener de frames")
 
-    def is_streaming(self):
-        with self._lock:
-            return (
-                self._state == self.STATE_STREAMING
-                and self._proc is not None
-                and self._proc.poll() is None
-            )
+    def status(self):
+        prop = self.indi.get_property(self.device, CCD_EXPOSURE)
+        exposure = prop.value(CCD_EXPOSURE_ELEM) if prop else None
+        stream_exp = self._streaming_exposure()
+        return {
+            "device": self.device,
+            "connected": self.connected,
+            "streaming": self.streaming,
+            "exposure": exposure,
+            "stream_exposure": stream_exp,
+            "fps_limit": self._fps_limit(),
+            "frame_age": round(time.time() - self.last_frame_time, 2)
+            if self.last_frame_time else None,
+            "frame_size": len(self.latest_frame) if self.latest_frame else 0,
+            "last_error": self.last_error,
+        }
 
-    # --------------------------------------------------------------- stream
+    # -------------------------------------------------------- conexión
 
-    def _check_ffmpeg(self):
-        if shutil.which(config.FFMPEG) is None:
-            raise RuntimeError(
-                f"No se encontró ffmpeg ('{config.FFMPEG}'). Instálalo o define PISERVER_FFMPEG."
-            )
+    def connect(self, timeout=None):
+        prop = self.indi.wait_property(self.device, CONNECTION, timeout=timeout)
+        if prop is None:
+            raise CameraError("La cámara '%s' no está disponible en INDI" % self.device)
+        if prop.switch(CONNECT_ELEM):
+            self.connected = True
+            self._start_watchdog()
+            return
+        self.indi.set_switch(self.device, CONNECTION, CONNECT_ELEM)
+        prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout)
+        if prop is None:
+            self.last_error = "No se pudo conectar la cámara"
+            raise CameraError(self.last_error)
+        self.connected = True
+        self._raise_fps_limit()
+        self._re_enable_blobs()
+        self._start_watchdog()
+        logger.info("Cámara conectada: %s", self.device)
 
-    def start_stream(self, opts):
-        self._check_ffmpeg()
-        with self._lock:
-            if self._state == self.STATE_STREAMING and self._stream_opts == opts:
-                return
-            self._stop_locked()
-            self._last_error = None
-            self._stream_opts = dict(opts)
-            # El directo siempre se publica en MediaMTX /live si está disponible.
-            self._rtsp = _mediamtx_up()
-            if self._rtsp:
-                logger.info("Publicando RTSP en %s", config.MEDIAMTX_RTSP_URL)
+    def disconnect(self):
+        prop = self.indi.get_property(self.device, CONNECTION)
+        if prop is None:
+            return
+        if prop.switch(DISCONNECT_ELEM):
+            self.indi.set_switch(self.device, CONNECTION, DISCONNECT_ELEM)
+        self.connected = False
+        logger.info("Cámara desconectada: %s", self.device)
+
+    # ------------------------------------------------------- streaming
+
+    def _ensure_connected(self):
+        if not self.connected:
+            self.connect()
+
+    def _re_enable_blobs(self):
+        """Registra BLOBs con el par exacto (device, name).
+
+        Algunos drivers ignoran enableBLOB con comodines (*, *) para el envío de
+        frames, así que hay que registrarse por propiedad. Se hace aquí (después
+        de conectar) y no al recibir defBLOBVector, porque registrar el par
+        exacto antes de conectar la cámara puede impedir que el driver defina
+        las propiedades de streaming.
+        """
+        with self.indi._lock:
+            props = list(self.indi.devices.get(self.device, {}).items())
+        names = {name for name, prop in props if prop.kind == "blob"}
+        # nombres habituales de propiedades BLOB de CCD, por si el defBLOBVector
+        # aún no ha llegado al conectarse
+        names.update({"CCD1", "CCD2", "GUIDE_CCD1"})
+        for name in sorted(names):
+            try:
+                self.indi.enable_blob(self.device, name, "Also")
+            except Exception:
+                logger.exception("No se pudo registrar BLOB '%s'", name)
+
+    def _start_watchdog(self):
+        if self._watchdog_thread and self._watchdog_thread.is_alive():
+            return
+        self._watchdog_stop.clear()
+        self._watchdog_thread = threading.Thread(
+            target=self._watchdog_loop, name="camera-watchdog", daemon=True)
+        self._watchdog_thread.start()
+
+    def _watchdog_loop(self):
+        while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL):
+            if not self._stream_requested or not self.connected:
+                continue
+            now = time.time()
+            if self.last_frame_time:
+                stale = now - self.last_frame_time > STREAM_STALL_TIMEOUT
             else:
+                # aún no llegó ningún frame: dar margen al arranque
+                stale = now - self._stream_since > 8.0
+            if stale:
                 logger.warning(
-                    "MediaMTX no responde en %s:%s; el directo solo saldrá por HTTP/MJPEG",
-                    config.MEDIAMTX_HOST, config.MEDIAMTX_RTSP_PORT,
-                )
-            self._proc = self._spawn_stream_locked()
-            self._reader = threading.Thread(target=self._read_loop, daemon=True)
-            self._reader.start()
-            self._state = self.STATE_STREAMING
-            logger.info(
-                "Directo iniciado: %(width)sx%(height)s @ %(fps)s fps, rtsp=%(rtsp)s",
-                {**opts, "rtsp": self._rtsp},
-            )
+                    "Stream sin frames; reiniciando (streaming=%s, último frame %.1fs)",
+                    self.streaming, now - self.last_frame_time if self.last_frame_time else None)
+                try:
+                    self.restart_stream()
+                except Exception:
+                    logger.exception("No se pudo reiniciar el stream")
+
+    def ensure_stream(self):
+        """Garantiza que el stream está activo y entregando frames."""
+        if not self.streaming:
+            if not self.connected:
+                self.connect()
+            self.start_stream()
+            return
+        if not self.last_frame_time \
+                or time.time() - self.last_frame_time > STREAM_STALL_TIMEOUT:
+            self.restart_stream()
+
+    def restart_stream(self):
+        self.stop_stream()
+        time.sleep(1.0)
+        self._re_enable_blobs()
+        self.start_stream()
+
+    def _raise_fps_limit(self):
+        prop = self.indi.get_property(self.device, FPS_LIMIT_PROP)
+        if prop is not None and FPS_LIMIT_ELEM in prop.elements:
+            self.indi.set_number(self.device, FPS_LIMIT_PROP, {FPS_LIMIT_ELEM: config.STREAM_FPS_LIMIT})
+
+    def _streaming_exposure(self):
+        prop = self.indi.get_property(self.device, STREAM_EXPOSURE_PROP)
+        return prop.value(STREAM_EXPOSURE_ELEM) if prop else None
+
+    def _fps_limit(self):
+        prop = self.indi.get_property(self.device, FPS_LIMIT_PROP)
+        return prop.value(FPS_LIMIT_ELEM) if prop else None
+
+    def start_stream(self, timeout=10):
+        self._ensure_connected()
+        # intención: el usuario (o el watchdog) quiere el stream activo; se
+        # afirma antes de las esperas para que un fallo intermedio no apague
+        # la recuperación automática
+        self._stream_requested = True
+        self._raise_fps_limit()
+        self._re_enable_blobs()
+        st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
+        if st is None:
+            # el driver no definió las propiedades de streaming: un ciclo de
+            # conexión suele arreglarlo (los simuladores redefinen al conectar)
+            logger.warning("Sin %s tras conectar; reciclando conexión", STREAMING)
+            self.disconnect()
+            time.sleep(1.0)
+            self.connect(timeout=timeout)
+            self._re_enable_blobs()
+            st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
+        if st is None:
+            raise CameraError("El dispositivo no soporta streaming (sin %s)" % STREAMING)
+        # forzar el codificador MJPEG ANTES de arrancar el stream; si se arranca
+        # con el default (RAW), los frames llegan como .stream (FITS), no JPEG
+        enc = self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout)
+        if enc is None:
+            raise CameraError("El dispositivo no soporta codificadores (sin %s)" % STREAM_ENCODER)
+        if "MJPEG" in enc.elements and not enc.switch("MJPEG"):
+            self.indi.set_switch(self.device, STREAM_ENCODER, "MJPEG")
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                enc = self.indi.get_property(self.device, STREAM_ENCODER)
+                if enc is not None and enc.switch("MJPEG"):
+                    break
+                time.sleep(0.1)
+            if enc is None or not enc.switch("MJPEG"):
+                logger.warning("El driver no aplicó MJPEG en %s", STREAM_ENCODER)
+        # exposición por frame del streaming
+        exp = self._streaming_exposure()
+        if exp is None or exp <= 0:
+            self.indi.set_number(self.device, STREAM_EXPOSURE_PROP,
+                                 {STREAM_EXPOSURE_ELEM: config.STREAM_EXPOSURE})
+        if not st.switch(STREAM_ON_ELEM):
+            self.indi.set_switch(self.device, STREAMING, STREAM_ON_ELEM)
+            # mientras transmite, el driver mantiene STREAMING en Busy (nunca
+            # llega a Ok); esperar solo el eco con STREAM_ON activo, no el estado
+            deadline = time.monotonic() + min(timeout, 5.0)
+            while time.monotonic() < deadline:
+                st = self.indi.get_property(self.device, STREAMING)
+                if st is not None and st.switch(STREAM_ON_ELEM):
+                    break
+                time.sleep(0.05)
+        self.streaming = st is not None and st.switch(STREAM_ON_ELEM)
+        if not self.streaming:
+            self.last_error = "El streaming no arrancó"
+            raise CameraError(self.last_error)
+        logger.info("Streaming iniciado en %s", self.device)
 
     def stop_stream(self):
-        with self._lock:
-            if self._state == self.STATE_STREAMING:
-                self._stop_locked()
-                self._state = self.STATE_IDLE
-                with self._frame_cond:
-                    self._seq += 1
-                    self._frame_cond.notify_all()
-                logger.info("Directo detenido")
+        st = self.indi.get_property(self.device, STREAMING)
+        if st is not None and st.switch(STREAM_ON_ELEM):
+            self.indi.set_switch(self.device, STREAMING, STREAM_OFF_ELEM)
+        self.streaming = False
+        self._stream_requested = False
+        logger.info("Streaming detenido en %s", self.device)
 
-    def iter_frames(self):
-        """Generador para servir MJPEG a un cliente HTTP."""
+    def wait_frame(self, timeout=10):
+        """Espera el PRÓXIMO frame nuevo y lo retorna (None si expira).
+
+        Si simplemente se devolviera el último frame inmediatamente, un
+        consumidor (p. ej. el generador /stream/mjpeg) haría un bucle sin
+        pausa a la máxima velocidad.
+        """
         with self._frame_cond:
-            last = self._seq
-        while True:
-            with self._frame_cond:
-                while self._seq == last:
-                    self._frame_cond.wait(timeout=2.0)
-                    # Leer _state directamente: adquirir _lock mientras se
-                    # retiene _frame_cond invertiría el orden de bloqueo con
-                    # stop_stream() (que toma _lock y luego _frame_cond) y
-                    # colgaría el cierre del directo si hay clientes MJPEG.
-                    if self._state != self.STATE_STREAMING:
-                        return
-                last = self._seq
-                frame = self._latest_frame
-            if frame is None:
-                return
-            yield frame
+            self._frame_cond.wait(timeout)
+            return self.latest_frame
 
-    # ---------------------------------------------------------------- helpers
+    # ------------------------------------------------------- ajustes
 
-    def _stop_locked(self):
-        proc, reader = self._proc, self._reader
-        self._proc = None
-        self._reader = None
-        self._latest_frame = None
-        self._stream_opts = None
-        self._rtsp = False
-        self._stopping = True
-        if proc is not None:
-            # Cerrar las tuberías desbloquea al hilo lector de stdout.read().
-            for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except Exception:
-                        pass
-        self._terminate(proc)
-        if reader is not None:
-            reader.join(timeout=2)
-        self._stopping = False
-        # Pequeña espera para que el dispositivo V4L2 se libere antes de reabrir
-        # el /dev/video0 en un nuevo arranque (evita "Device or resource busy").
-        if proc is not None:
-            time.sleep(0.4)
-        with self._frame_cond:
-            self._seq += 1
-            self._frame_cond.notify_all()
+    def set_exposure(self, value):
+        prop = self.indi.get_property(self.device, CCD_EXPOSURE)
+        if prop is None:
+            raise CameraError("La cámara no expone CCD_EXPOSURE")
+        elem = _elem_name(prop, CCD_EXPOSURE_ELEM)
+        self.indi.set_number(self.device, CCD_EXPOSURE, {elem: value})
 
-    def _terminate(self, proc=None, grace=True):
-        proc = proc if proc is not None else self._proc
-        if proc is None:
-            return
-        if proc.poll() is not None:
-            return
-        # SIGINT: ffmpeg finaliza limpio (escribe el contenedor y cierra RTSP).
-        # Si no responde (p. ej. está atascado), SIGKILL como último recurso.
-        try:
-            proc.send_signal(signal.SIGINT)
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            logger.warning("ffmpeg no respondió a SIGINT, se fuerza SIGKILL (pid %s)", proc.pid)
-            proc.kill()
-            proc.wait(timeout=5)
+    def set_stream_exposure(self, value):
+        prop = self.indi.get_property(self.device, STREAM_EXPOSURE_PROP)
+        if prop is None:
+            raise CameraError("La cámara no expone STREAMING_EXPOSURE")
+        elem = _elem_name(prop, STREAM_EXPOSURE_ELEM)
+        self.indi.set_number(self.device, STREAM_EXPOSURE_PROP, {elem: value})
 
-    def _read_loop(self):
-        proc = self._proc
-        buf = b""
-        try:
-            while proc is not None and proc.poll() is None:
-                try:
-                    # read1() en lugar de read(n): read(n) sobre un pipe
-                    # bloquea hasta reunir exactamente n bytes (o EOF), con lo
-                    # que un ffmpeg lento llenaría el buffer a ráfagas de ~n
-                    # bytes y el cierre del directo (stream.close()) se
-                    # quedaría esperando a este hilo.
-                    data = proc.stdout.read1(16384)
-                except (ValueError, OSError):
-                    # `_stop_locked` cierra la tubería para desbloquear esta lectura.
-                    break
-                if not data:
-                    break
-                buf += data
-                frames, buf = _split_jpegs(buf)
-                for frame in frames:
-                    with self._frame_cond:
-                        self._latest_frame = frame
-                        self._seq += 1
-                        self._frame_cond.notify_all()
-        finally:
-            if not self._stopping and proc is not None:
-                err = b""
-                try:
-                    if proc.stderr is not None:
-                        err = proc.stderr.read1(16384)
-                except (ValueError, OSError):
-                    err = b""
-                err = err.decode("ascii", errors="replace")
-                logger.error(
-                    "ffmpeg del directo terminó inesperadamente (código %s):\n%s",
-                    proc.returncode, err.strip() or "(sin mensaje de stderr)",
-                )
-                with self._lock:
-                    if self._proc is proc:
-                        self._last_error = (
-                            f"ffmpeg terminó (código {proc.returncode})"
-                            if not err.strip()
-                            else f"ffmpeg terminó: {err.strip()[:300]}"
-                        )
-                        self._proc = None
-                        self._latest_frame = None
-                        self._state = self.STATE_IDLE
-                        with self._frame_cond:
-                            self._seq += 1
-                            self._frame_cond.notify_all()
-            self._terminate(proc)
+    def set_gain(self, value):
+        self._set_number(CCD_GAIN, "CCD_GAIN_VALUE", value)
 
-    def _spawn_stream_locked(self):
-        opts = self._stream_opts
-        if config.DEV_MODE:
-            args = [
-                config.FFMPEG, "-loglevel", "error",
-                "-f", "lavfi",
-                "-i", "testsrc=size={width}x{height}:rate={fps}".format(**opts),
-                "-c:v", "mjpeg", "-q:v", "5",
-                "-f", "mjpeg", "pipe:1",
-            ]
-            if self._rtsp:
-                args += ["-c:v", "mjpeg", "-q:v", "5",
-                         "-rtsp_transport", "tcp", "-f", "rtsp",
-                         config.MEDIAMTX_RTSP_URL]
+    def set_offset(self, value):
+        self._set_number(CCD_OFFSET, "CCD_OFFSET_VALUE", value)
+
+    def set_temperature(self, value):
+        self._set_number(CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM, value)
+
+    def _set_number(self, prop_name, elem_name, value):
+        prop = self.indi.get_property(self.device, prop_name)
+        if prop is None:
+            raise CameraError("La cámara no expone %s" % prop_name)
+        elem = _elem_name(prop, elem_name)
+        if elem is None:
+            raise CameraError("La cámara no expone %s" % prop_name)
+        self.indi.set_number(self.device, prop_name, {elem: value})
+
+    def set_binning(self, value):
+        prop = self.indi.get_property(self.device, CCD_BINNING)
+        if prop is None or not prop.elements:
+            raise CameraError("La cámara no expone CCD_BINNING")
+        names = list(prop.elements)
+        self.indi.set_number(self.device, CCD_BINNING, {n: value for n in names})
+
+    def set_frame_type(self, name):
+        name = str(name).upper()
+        prop = self.indi.get_property(self.device, CCD_FRAME_TYPE)
+        if prop is None:
+            raise CameraError("La cámara no expone CCD_FRAME_TYPE")
+        match = [n for n in prop.elements
+                 if n == name or n.endswith(name)]
+        if not match:
+            raise CameraError("Tipo de frame inválido: %s" % name)
+        self.indi.set_switch(self.device, CCD_FRAME_TYPE, match[0])
+
+    def set_resolution(self, width, height):
+        prop = self.indi.get_property(self.device, CCD_FRAME)
+        if prop is None:
+            raise CameraError("La cámara no expone CCD_FRAME")
+        values = {}
+        if "WIDTH" in prop.elements:
+            values["WIDTH"] = width
+        if "HEIGHT" in prop.elements:
+            values["HEIGHT"] = height
+        if not values:
+            raise CameraError("CCD_FRAME no tiene WIDTH/HEIGHT")
+        self.indi.set_number(self.device, CCD_FRAME, values)
+
+    def set_property(self, prop_name, values):
+        """Passthrough genérico: cambia cualquier propiedad del dispositivo."""
+        prop = self.indi.get_property(self.device, prop_name)
+        if prop is None:
+            raise CameraError("Propiedad desconocida: %s" % prop_name)
+        if not isinstance(values, dict):
+            raise CameraError("values debe ser un dict")
+        if prop.kind == "number":
+            self.indi.set_number(self.device, prop_name,
+                                 {k: float(v) for k, v in values.items()})
+        elif prop.kind == "switch":
+            self.indi.set_switch(self.device, prop_name, values)
+        elif prop.kind == "text":
+            self.indi.set_text(self.device, prop_name, values)
         else:
-            args = [
-                config.FFMPEG, "-loglevel", "error",
-                "-f", "v4l2",
-                "-input_format", "mjpeg",
-                "-video_size", "{width}x{height}".format(**opts),
-                "-framerate", str(opts["fps"]),
-                "-i", config.CAMERA_DEVICE,
-                "-c:v", "copy",
-                "-f", "mjpeg", "pipe:1",
-            ]
-            if self._rtsp:
-                args += ["-c:v", "copy", "-rtsp_transport", "tcp",
-                         "-f", "rtsp", config.MEDIAMTX_RTSP_URL]
-        logger.info("ffmpeg directo: %s", " ".join(args))
-        return subprocess.Popen(args, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            raise CameraError("Tipo de propiedad no soportado: %s" % prop.kind)
 
-    def shutdown(self):
-        with self._lock:
-            self._stop_locked()
+    def settings(self):
+        """Estado de los ajustes principales para la interfaz."""
+        out = {"resolution": None, "binning": None, "frame_type": None}
+        frame = self.indi.get_property(self.device, CCD_FRAME)
+        if frame is not None and "WIDTH" in frame.elements:
+            out["resolution"] = {
+                "width": frame.value("WIDTH"),
+                "height": frame.value("HEIGHT"),
+            }
+        binning = self.indi.get_property(self.device, CCD_BINNING)
+        if binning is not None and binning.elements:
+            vals = [e.value for e in binning.elements.values()]
+            out["binning"] = max(vals) if vals else None
+        ftype = self.indi.get_property(self.device, CCD_FRAME_TYPE)
+        if ftype is not None:
+            out["frame_type"] = [n for n, e in ftype.elements.items() if e.value == "On"]
+        for key, (prop_name, elem_name) in NUMERIC_SETTINGS.items():
+            prop = self.indi.get_property(self.device, prop_name)
+            if prop is not None:
+                elem = _elem_name(prop, elem_name)
+                if elem is not None:
+                    out[key] = prop.value(elem)
+        out["stream_exposure"] = self._streaming_exposure()
+        return out
+
+    # ------------------------------------------------------- snapshot
+
+    def snapshot(self, exposure=None, filename=None):
+        """Captura individual: detiene el stream, expone y guarda el FITS."""
+        was_streaming = self.streaming
+        if was_streaming:
+            self.stop_stream()
+        try:
+            exp = exposure if exposure is not None else config.SNAPSHOT_EXPOSURE
+            self.set_exposure(exp)
+            blob = self._wait_snapshot_blob(timeout=exp + 15)
+            if not filename:
+                ts = time.strftime("%Y%m%d_%H%M%S")
+                filename = "snapshot_%s.fits" % ts
+            path = os.path.join(config.RECORDINGS_DIR, filename)
+            with open(path, "wb") as fh:
+                fh.write(blob)
+            logger.info("Snapshot guardado: %s (%d bytes)", path, len(blob))
+            return path
+        finally:
+            if was_streaming:
+                self.start_stream()
+
+    def _wait_snapshot_blob(self, timeout=15):
+        """Espera el BLOB FITS de una exposición individual."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            prop = self.indi.get_property(self.device, CCD1)
+            if prop is not None and prop.kind == "blob":
+                elem = prop.get(CCD1)
+                fmt = (elem.attrs or {}).get("format", "")
+                if elem.value and ".fits" in fmt:
+                    return elem.value
+            time.sleep(0.05)
+        raise CameraError("No se recibió la imagen tras la exposición")

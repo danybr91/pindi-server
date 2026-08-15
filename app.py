@@ -1,31 +1,45 @@
-from flask import Flask, Response, jsonify, request
+"""Pi-Telescope: servidor web de control por INDI.
+
+API REST + streaming MJPEG. Todo el control del hardware (cámara y montura)
+se hace exclusivamente a través del servidor INDI.
+"""
+
+from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
+
+import os
+import signal
 
 import camera
 import config
 import log
 import servers
-from telescope import NexStarController, TelescopeError
+from indi import INDIClient
+from recording import RecordingManager
+from telescope import TelescopeController, TelescopeError
 
 log.setup()
 logger = log.get_logger("app")
 
-# La app arranca MediaMTX si no está ya escuchando.
-servers.start_mediamtx()
-
 app = Flask(__name__)
 
-cam = camera.CameraManager()
-tel = NexStarController(mock=config.DEV_MODE)
+# El cliente INDI se conecta en segundo plano con reconexión automática.
+indi = INDIClient()
+indi.start()
 
-_OPTIONS = camera.enumerate_camera_options()
+cam = camera.CameraController(indi)
+tel = TelescopeController(indi)
+rec = RecordingManager(cam)
 
 logger.info(
-    "Arrancando Pi-Telescope | DEV_MODE=%s | cámara=%s | serial=%s @ %s | ffmpeg=%s | rtsp=%s",
-    config.DEV_MODE, config.CAMERA_DEVICE, config.SERIAL_PORT, config.SERIAL_BAUD,
-    config.FFMPEG, config.MEDIAMTX_RTSP_URL,
+    "Arrancando Pi-Telescope | INDI=%s:%s | cámara='%s' | telescopio='%s' | "
+    "drivers=%s | auto_indiserver=%s",
+    config.INDI_HOST, config.INDI_PORT, config.CAMERA_DEVICE,
+    config.TELESCOPE_DEVICE, ",".join(config.INDI_DRIVERS),
+    config.AUTO_START_INDISERVER,
 )
-logger.info("Opciones de cámara detectadas: %s", _OPTIONS)
+
+servers.start_indiserver()
 
 
 def _json_ok(data=None):
@@ -37,62 +51,179 @@ def _json_err(msg, code=400):
     return jsonify({"ok": False, "error": msg}), code
 
 
+@app.errorhandler(404)
+def _handle_404(e):
+    return jsonify({"ok": False, "error": "Ruta no encontrada"}), 404
+
+
 @app.errorhandler(HTTPException)
-def _handle_http_error(e):
-    logger.warning("HTTP %s %s -> %s", request.method, request.path, e.code)
-    return jsonify({"ok": False, "error": f"HTTP {e.code}: {e.description}"}), e.code
+def _handle_http_exception(e):
+    logger.warning("HTTP %s %s -> %s: %s", request.method, request.path, e.code, e.description)
+    return jsonify({"ok": False, "error": "HTTP %s: %s" % (e.code, e.description)}), e.code
 
 
 @app.errorhandler(Exception)
 def _handle_exception(e):
-    logger.error(
-        "Excepción no controlada en %s %s: %s",
-        request.method, request.path, e, exc_info=True,
-    )
-    return jsonify({"ok": False, "error": f"Error interno: {type(e).__name__}: {e}"}), 500
+    logger.error("Excepción no controlada en %s %s: %s",
+                 request.method, request.path, e, exc_info=True)
+    return jsonify({"ok": False, "error": "Error interno: %s" % type(e).__name__}), 500
 
 
-def _opts_from_request(payload, key, default):
-    opt = payload.get(key) or {}
+# ------------------------------------------------------------------- INDI
+
+def _prop_to_dict(prop, with_blob=False):
+    elements = {}
+    for name, elem in prop.elements.items():
+        value = elem.value
+        if isinstance(value, bytes):
+            elements[name] = {
+                "type": "blob",
+                "size": len(value),
+                "format": elem.attrs.get("format", ""),
+                "label": elem.label,
+                **({"_data": value.decode("latin1")} if with_blob else {}),
+            }
+        else:
+            elements[name] = {"type": prop.kind, "value": value, "label": elem.label}
     return {
-        "width": int(opt.get("width", default["width"])),
-        "height": int(opt.get("height", default["height"])),
-        "fps": int(opt.get("fps", default["fps"])),
+        "name": prop.name,
+        "label": prop.label,
+        "group": prop.group,
+        "state": prop.state,
+        "perm": prop.perm,
+        "kind": prop.kind,
+        "elements": elements,
     }
 
 
-# ---------------------------------------------------------------- cámara
+@app.route("/api/devices")
+def api_devices():
+    devices = {}
+    for device in indi.list_devices():
+        devices[device] = [
+            _prop_to_dict(prop)
+            for prop in indi.devices[device].values()
+        ]
+    return _json_ok({
+        "connected": indi.connected,
+        "devices": devices,
+        "host": "%s:%s" % (config.INDI_HOST, config.INDI_PORT),
+    })
 
-@app.route("/api/camera-options")
-def api_camera_options():
-    return _json_ok(_OPTIONS)
+
+@app.route("/api/device/<device>/<propname>")
+def api_device_prop(device, propname):
+    prop = indi.get_property(device, propname)
+    if prop is None:
+        return _json_err("Propiedad no encontrada: %s/%s" % (device, propname), 404)
+    return _json_ok(_prop_to_dict(prop))
 
 
-@app.route("/api/stream/start", methods=["POST"])
-def api_stream_start():
+@app.route("/api/device/<device>/<propname>", methods=["POST"])
+def api_device_set(device, propname):
+    prop = indi.get_property(device, propname)
+    if prop is None:
+        return _json_err("Propiedad no encontrada: %s/%s" % (device, propname), 404)
     payload = request.get_json(silent=True) or {}
-    opts = _opts_from_request(payload, "mjpg", config.DEFAULT_MJPEG)
+    values = payload.get("values")
+    if not isinstance(values, dict) or not values:
+        return _json_err("Falta 'values' (dict nombre -> valor)")
     try:
-        cam.start_stream(opts)
-    except RuntimeError as exc:
+        if prop.kind == "number":
+            indi.set_number(device, propname, {k: float(v) for k, v in values.items()})
+        elif prop.kind == "switch":
+            indi.set_switch(device, propname, values)
+        elif prop.kind == "text":
+            indi.set_text(device, propname, values)
+        else:
+            return _json_err("No se pueden enviar BLOBs por la API", 400)
+    except Exception as exc:
+        return _json_err("Error al enviar: %s" % exc)
+    return _json_ok(_prop_to_dict(prop))
+
+
+# ------------------------------------------------------------------ cámara
+
+@app.route("/api/camera/status")
+def api_camera_status():
+    return _json_ok({**cam.status(), **cam.settings()})
+
+
+@app.route("/api/camera/connect", methods=["POST"])
+def api_camera_connect():
+    try:
+        cam.connect()
+    except camera.CameraError as exc:
         return _json_err(str(exc))
-    return _json_ok(cam.get_status())
+    return _json_ok(cam.status())
 
 
-@app.route("/api/stream/stop", methods=["POST"])
-def api_stream_stop():
+@app.route("/api/camera/disconnect", methods=["POST"])
+def api_camera_disconnect():
+    cam.disconnect()
+    return _json_ok(cam.status())
+
+
+@app.route("/api/camera/settings", methods=["POST"])
+def api_camera_settings():
+    payload = request.get_json(silent=True) or {}
+    try:
+        if "exposure" in payload:
+            cam.set_exposure(payload["exposure"])
+        if "stream_exposure" in payload:
+            cam.set_stream_exposure(payload["stream_exposure"])
+        if "gain" in payload:
+            cam.set_gain(payload["gain"])
+        if "offset" in payload:
+            cam.set_offset(payload["offset"])
+        if "temperature" in payload:
+            cam.set_temperature(payload["temperature"])
+        if "binning" in payload:
+            cam.set_binning(payload["binning"])
+        if "frame_type" in payload:
+            cam.set_frame_type(payload["frame_type"])
+        if isinstance(payload.get("resolution"), dict):
+            cam.set_resolution(payload["resolution"]["width"],
+                               payload["resolution"]["height"])
+    except (camera.CameraError, KeyError, TypeError, ValueError) as exc:
+        return _json_err("Ajuste inválido: %s" % exc)
+    return _json_ok(cam.settings())
+
+
+@app.route("/api/camera/stream/start", methods=["POST"])
+def api_camera_stream_start():
+    try:
+        cam.start_stream()
+    except camera.CameraError as exc:
+        return _json_err(str(exc))
+    return _json_ok(cam.status())
+
+
+@app.route("/api/camera/stream/stop", methods=["POST"])
+def api_camera_stream_stop():
     cam.stop_stream()
-    return _json_ok(cam.get_status())
+    return _json_ok(cam.status())
+
+
+@app.route("/api/camera/snapshot", methods=["POST"])
+def api_camera_snapshot():
+    payload = request.get_json(silent=True) or {}
+    try:
+        path = cam.snapshot(exposure=payload.get("exposure"))
+    except camera.CameraError as exc:
+        return _json_err(str(exc))
+    return _json_ok({"file": path.replace("\\", "/").split("/")[-1]})
 
 
 @app.route("/stream/mjpeg")
 def stream_mjpeg():
-    if not cam.is_streaming():
-        return _json_err("El directo no está activo", 409)
-
     def gen():
-        for frame in cam.iter_frames():
-            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
+        while True:
+            frame = cam.wait_frame(timeout=3)
+            if frame is None:
+                continue
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
+                   + frame + b"\r\n")
 
     return Response(
         gen(),
@@ -104,7 +235,22 @@ def stream_mjpeg():
     )
 
 
-# ---------------------------------------------------------------- telescopio
+# --------------------------------------------------------------- telescopio
+
+@app.route("/api/telescope/connect", methods=["POST"])
+def api_telescope_connect():
+    try:
+        tel.connect()
+    except TelescopeError as exc:
+        return _json_err(str(exc))
+    return _json_ok(tel.status())
+
+
+@app.route("/api/telescope/disconnect", methods=["POST"])
+def api_telescope_disconnect():
+    tel.disconnect()
+    return _json_ok(tel.status())
+
 
 @app.route("/api/telescope/status")
 def api_telescope_status():
@@ -113,27 +259,34 @@ def api_telescope_status():
 
 @app.route("/api/telescope/position")
 def api_telescope_position():
-    try:
-        ra, dec = tel.get_position()
-        return _json_ok({"ra": ra, "dec": dec, "slew": tel.get_slew_status()})
-    except TelescopeError as exc:
-        return _json_err(str(exc))
+    pos = tel.position()
+    if pos is None:
+        return _json_err("El telescopio no expone posición")
+    return _json_ok(pos)
 
 
 @app.route("/api/telescope/move", methods=["POST"])
 def api_telescope_move():
     payload = request.get_json(silent=True) or {}
-    try:
-        tel.move(payload.get("dir", ""))
-    except TelescopeError as exc:
-        return _json_err(str(exc))
+    direction = payload.get("dir")
+    if direction:
+        try:
+            tel.move(direction)
+        except TelescopeError as exc:
+            return _json_err(str(exc))
     return _json_ok()
 
 
 @app.route("/api/telescope/stop", methods=["POST"])
 def api_telescope_stop():
+    tel.stop()
+    return _json_ok()
+
+
+@app.route("/api/telescope/abort", methods=["POST"])
+def api_telescope_abort():
     try:
-        tel.stop()
+        tel.abort()
     except TelescopeError as exc:
         return _json_err(str(exc))
     return _json_ok()
@@ -143,32 +296,104 @@ def api_telescope_stop():
 def api_telescope_rate():
     payload = request.get_json(silent=True) or {}
     try:
-        tel.set_rate(payload.get("rate", config.TELESCOPE_DEFAULT_RATE))
+        rate = tel.set_rate(payload.get("rate", config.TELESCOPE_DEFAULT_RATE))
+    except TelescopeError as exc:
+        return _json_err(str(exc))
+    return _json_ok({"rate": rate})
+
+
+@app.route("/api/telescope/goto", methods=["POST"])
+def api_telescope_goto():
+    payload = request.get_json(silent=True) or {}
+    try:
+        ra = float(payload["ra"])
+        dec = float(payload["dec"])
+    except (KeyError, TypeError, ValueError):
+        return _json_err("Faltan 'ra' (horas) y 'dec' (grados)")
+    try:
+        tel.goto(ra, dec)
     except TelescopeError as exc:
         return _json_err(str(exc))
     return _json_ok()
 
 
-# ------------------------------------------------------------------- estado
+@app.route("/api/telescope/tracking", methods=["POST"])
+def api_telescope_tracking():
+    payload = request.get_json(silent=True) or {}
+    try:
+        tel.tracking(bool(payload.get("on")))
+    except TelescopeError as exc:
+        return _json_err(str(exc))
+    return _json_ok()
+
+
+# ---------------------------------------------------------------- grabación
+
+@app.route("/api/record/start", methods=["POST"])
+def api_record_start():
+    try:
+        info = rec.start()
+    except (RuntimeError, ValueError) as exc:
+        return _json_err(str(exc))
+    return _json_ok(info)
+
+
+@app.route("/api/record/stop", methods=["POST"])
+def api_record_stop():
+    info = rec.stop()
+    if info is None:
+        return _json_err("No hay grabación en curso", 409)
+    return _json_ok(info)
+
+
+@app.route("/api/recordings")
+def api_recordings():
+    return _json_ok({"recording": rec.status(), "files": rec.list_recordings()})
+
+
+@app.route("/api/recordings/<name>", methods=["DELETE"])
+def api_recording_delete(name):
+    try:
+        rec.delete(name)
+    except (ValueError, FileNotFoundError) as exc:
+        return _json_err(str(exc), 404)
+    return _json_ok()
+
+
+@app.route("/recordings/<name>")
+def download_recording(name):
+    if "/" in name or "\\" in name:
+        return _json_err("Nombre inválido", 400)
+    path = os.path.join(config.RECORDINGS_DIR, name)
+    return send_file(path, as_attachment=True)
+
+
+# ------------------------------------------------------------------- logs
 
 @app.route("/api/logs")
 def api_logs():
     level = (request.args.get("level") or "").upper()
     tail = log.read_tail(500)
     if level:
-        lines = [ln for ln in tail.splitlines() if f"| {level} |" in ln]
+        lines = [ln for ln in tail.splitlines() if "| %s |" % level in ln]
         tail = "\n".join(lines)
     return _json_ok({"log": tail, "file": log.LOG_FILE})
 
 
+# ------------------------------------------------------------------ estado
+
 @app.route("/api/status")
 def api_status():
-    status = cam.get_status()
-    status["telescope"] = tel.status()
-    return _json_ok(status)
+    data = {
+        "indi_connected": indi.connected,
+        "camera": {**cam.status(), **cam.settings()},
+        "telescope": tel.status(),
+        "recording": rec.status(),
+    }
+    return _json_ok(data)
 
 
-# ------------------------------------------------------------------- raíz
+# -------------------------------------------------------------------- raíz
 
 @app.route("/")
 def index():
@@ -176,4 +401,13 @@ def index():
 
 
 if __name__ == "__main__":
+    # como PID 1 en el contenedor, las señales con disposición por defecto se
+    # ignoran (man pid_namespaces): hay que capturar SIGTERM/SIGINT para que
+    # podman/podman-compose puedan parar el contenedor sin recurrir a SIGKILL
+    def _handle_shutdown(signum, frame):
+        logger.info("Recibida señal %s; apagando servidor", signum)
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
     app.run(host=config.HOST, port=config.PORT, threaded=True)

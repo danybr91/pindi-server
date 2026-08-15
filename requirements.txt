@@ -1,5 +1,4 @@
-# Dependencias. En Raspbian/Debian Trixie es preferible instalarlas como paquetes de sistema:
-#   sudo apt install -y python3-flask python3-serial
-# (Esto evita el venv y las restricciones PEP 668 de pip en la Pi.)
+# Dependencias Python. En Debian/Raspbian es preferible python3-flask de sistema.
+# Todo el control del hardware se hace exclusivamente a través del servidor INDI
+# (paquete de sistema "indi-bin"); no se requieren más dependencias Python.
 flask>=2.0
-pyserial>=3.0

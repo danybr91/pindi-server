@@ -1,8 +1,9 @@
-"""Arranque de MediaMTX junto con la aplicación.
+"""Arranque del servidor INDI junto con la aplicación.
 
-La app comprueba si el puerto ya está escuchando (p. ej. por un arranque
-anterior o porque el usuario los lanzó a mano) y, si no, los lanza en segundo
-plano con su salida volcada a logs/<nombre>.log.
+Si AUTO_START_INDISERVER está activo (host local) y no hay ningún servidor
+escuchando en INDI_HOST:INDI_PORT, la app lanza `indiserver` con los drivers
+configurados. Si ya hay uno (p. ej. en el contenedor `indiserver` de Docker),
+la app simplemente se conecta a él.
 """
 
 import atexit
@@ -45,7 +46,7 @@ def _spawn(cmd, name, log_name):
     return proc
 
 
-def _wait_port(host, port, tries=40, delay=0.15, name="servicio"):
+def _wait_port(host, port, tries=60, delay=0.2, name="servicio"):
     for _ in range(tries):
         if _port_open(host, port):
             logger.info("%s listo en %s:%s", name, host, port)
@@ -55,24 +56,35 @@ def _wait_port(host, port, tries=40, delay=0.15, name="servicio"):
     return False
 
 
-def start_mediamtx():
-    host, port = config.MEDIAMTX_HOST, config.MEDIAMTX_RTSP_PORT
-    if _port_open(host, port):
-        logger.info("MediaMTX ya está escuchando en %s:%s", host, port)
+def start_indiserver():
+    """Garantiza que hay un servidor INDI escuchando y devuelve True si lo hay."""
+    if _port_open(config.INDI_HOST, config.INDI_PORT):
+        logger.info(
+            "Servidor INDI ya escuchando en %s:%s (no se lanza otro)",
+            config.INDI_HOST, config.INDI_PORT,
+        )
         return True
-    cmd = shlex.split(config.MEDIAMTX_CMD)
-    if not cmd:
-        logger.warning("MEDIAMTX_CMD vacío; el directo solo saldrá por HTTP/MJPEG")
-        return False
-    bin_ = shutil.which(cmd[0])
-    if bin_ is None:
+
+    if not config.AUTO_START_INDISERVER:
         logger.warning(
-            "Binario de MediaMTX no encontrado ('%s'); el directo solo saldrá por "
-            "HTTP/MJPEG", cmd[0],
+            "No hay servidor INDI en %s:%s y AUTO_START_INDISERVER está desactivado; "
+            "los dispositivos aparecerán desconectados.",
+            config.INDI_HOST, config.INDI_PORT,
         )
         return False
-    _spawn([bin_] + cmd[1:], "MediaMTX", "mediamtx.log")
-    return _wait_port(host, port, name="MediaMTX")
+
+    bin_ = shutil.which(config.INDI_BIN)
+    if bin_ is None:
+        logger.warning(
+            "Binario de indiserver no encontrado ('%s'). Instala indi-bin "
+            "o usa Docker. Los dispositivos aparecerán desconectados.", config.INDI_BIN,
+        )
+        return False
+    if not config.INDI_DRIVERS:
+        logger.warning("INDI_DRIVERS vacío; el servidor INDI arrancará sin drivers.")
+    cmd = [bin_, "-p", str(config.INDI_PORT)] + config.INDI_DRIVERS
+    _spawn(cmd, "indiserver", "indiserver.log")
+    return _wait_port(config.INDI_HOST, config.INDI_PORT, name="indiserver")
 
 
 @atexit.register

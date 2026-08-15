@@ -1,50 +1,73 @@
+"""Configuración de Pi-Telescope.
+
+Todo el control del hardware se hace exclusivamente a través del servidor INDI.
+Las variables se pueden sobrescribir por entorno con el prefijo PISERVER_ (y
+para el servidor INDI también con INDI_HOST / INDI_PORT, usados en Docker).
+"""
+
 import os
 
+
+def _env(*names, default):
+    for name in names:
+        val = os.environ.get(name)
+        if val is not None:
+            return val
+    return default
+
+
+# ------------------------------------------------------------------ servidor web
+
 HOST = "0.0.0.0"
-PORT = 8080
+PORT = int(_env("PISERVER_PORT", default="8080"))
 
-CAMERA_DEVICE = "/dev/video0"
-CAMERA_DEVICE_INDEX = 0
+# --------------------------------------------------------------- servidor INDI
 
-V4L2_CTL = os.environ.get("PISERVER_V4L2_CTL", "v4l2-ctl")
+INDI_HOST = _env("INDI_HOST", "PISERVER_INDI_HOST", default="127.0.0.1")
+INDI_PORT = int(_env("INDI_PORT", "PISERVER_INDI_PORT", default="7624"))
+INDI_BIN = _env("PISERVER_INDI_BIN", default="indiserver")
 
-FFMPEG = os.environ.get("PISERVER_FFMPEG", "ffmpeg")
+# Drivers que se cargan si la app arranca su propio indiserver (host local).
+# Separados por comas. P. ej. para añadir el domo:
+#   indi_simulator_ccd,indi_simulator_telescope,indi_simulator_dome
+INDI_DRIVERS = [
+    d.strip()
+    for d in _env("PISERVER_INDI_DRIVERS",
+                  default="indi_simulator_ccd,indi_simulator_telescope").split(",")
+    if d.strip()
+]
 
-DEFAULT_MJPEG = {"format": "mjpeg", "width": 1280, "height": 720, "fps": 30}
+# La app arranca indiserver solo si el host es local y no hay ninguno escuchando.
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+_auto_env = os.environ.get("PISERVER_AUTO_START_INDISERVER")
+AUTO_START_INDISERVER = (_auto_env == "1") if _auto_env is not None else (INDI_HOST in _LOCAL_HOSTS)
 
-MEDIAMTX_HOST = os.environ.get("PISERVER_MEDIAMTX_HOST", "127.0.0.1")
-MEDIAMTX_RTSP_PORT = int(os.environ.get("PISERVER_MEDIAMTX_RTSP_PORT", "8554"))
-MEDIAMTX_HTTP_PORT = int(os.environ.get("PISERVER_MEDIAMTX_HTTP_PORT", "8888"))
-MEDIAMTX_BIN = os.environ.get("PISERVER_MEDIAMTX_BIN", "mediamtx")
-# Comando completo a ejecutar para arrancar MediaMTX (ruta + opciones, si las hay).
-# P. ej. "/opt/mediamtx/mediamtx". Se parsea con shlex.
-MEDIAMTX_CMD = os.environ.get("PISERVER_MEDIAMTX_CMD", MEDIAMTX_BIN)
-MEDIAMTX_RTSP_URL = f"rtsp://{MEDIAMTX_HOST}:{MEDIAMTX_RTSP_PORT}/live"
-# Reproducción en el navegador: MediaMTX sirve HLS en su puerto HTTP.
-MEDIAMTX_HLS_URL = f"http://{MEDIAMTX_HOST}:{MEDIAMTX_HTTP_PORT}/live/index.m3u8"
+# Tiempos de conexión / reconexión con el servidor INDI (segundos).
+INDI_CONNECT_TIMEOUT = float(_env("PISERVER_INDI_CONNECT_TIMEOUT", default="5.0"))
+INDI_RECONNECT_DELAY = float(_env("PISERVER_INDI_RECONNECT_DELAY", default="3.0"))
 
-SERIAL_PORT = os.environ.get("PISERVER_SERIAL_PORT", "/dev/ttyUSB0")
-SERIAL_BAUD = int(os.environ.get("PISERVER_SERIAL_BAUD", "9600"))
-# Timeout de lectura por byte del puerto serial (pyserial).
-SERIAL_TIMEOUT = float(os.environ.get("PISERVER_SERIAL_TIMEOUT", "0.5"))
-# Timeout total para esperar la respuesta de un comando: el manual NexStar
-# avisa de esperar hasta 3,5 s en el caso peor (consultas de posición, etc.).
-SERIAL_RESPONSE_TIMEOUT = float(os.environ.get("PISERVER_SERIAL_RESPONSE_TIMEOUT", "3.5"))
-# Modo de tracking del NexStar que se restaura al detener el movimiento si no se
-# pudo consultar el previo: 0=off, 1=Alt/Az, 2=EQ Norte, 3=EQ Sur.
-TRACKING_MODE = int(os.environ.get("PISERVER_TRACKING_MODE", "1"))
+# ---------------------------------------------------- dispositivos (por driver)
 
-# Mueve a n/s/e/w a velocidad RATE_MAX en vez de la velocidad seleccionada
-TELESCOPE_MIN_RATE = 0
-TELESCOPE_MAX_RATE = 9
-TELESCOPE_DEFAULT_RATE = 5
-# Invierte el sentido de este/oeste (el campo se ve espejado en algunos montajes)
-TELESCOPE_REVERSE_EAST_WEST = False
+CAMERA_DEVICE = _env("PISERVER_CAMERA_DEVICE", default="CCD Simulator")
+TELESCOPE_DEVICE = _env("PISERVER_TELESCOPE_DEVICE", default="Telescope Simulator")
 
-# Modo desarrollo: activo por defecto si la cámara no existe (útil para probar en el PC).
-# Sobrescribir con PISERVER_DEV_MODE=0/1.
-_DEV_MODE_ENV = os.environ.get("PISERVER_DEV_MODE")
-if _DEV_MODE_ENV is None:
-    DEV_MODE = not os.path.exists(CAMERA_DEVICE)
-else:
-    DEV_MODE = _DEV_MODE_ENV == "1"
+# -------------------------------------------------------------- cámara / stream
+
+# Exposición por frame del streaming (segundos): propiedad STREAMING_EXPOSURE.
+STREAM_EXPOSURE = float(_env("PISERVER_STREAM_EXPOSURE", default="0.1"))
+# Límite de fps del preview (LIMITS > LIMITS_PREVIEW_FPS).
+STREAM_FPS_LIMIT = int(_env("PISERVER_STREAM_FPS_LIMIT", default="30"))
+# Exposición por defecto para captura individual (CCD_EXPOSURE, segundos).
+SNAPSHOT_EXPOSURE = float(_env("PISERVER_SNAPSHOT_EXPOSURE", default="1.0"))
+
+# ---------------------------------------------------------------- grabación
+
+RECORDINGS_DIR = _env("PISERVER_RECORDINGS_DIR", default="recordings")
+RECORD_EXT = "avi"
+
+# ----------------------------------------------------------------- montura
+
+# Tasa de slew por defecto (se usa la disponible de TELESCOPE_SLEW_RATE).
+TELESCOPE_DEFAULT_RATE = _env("PISERVER_TELESCOPE_RATE", default="FIND")
+# Tasas preferidas (en orden) a la hora de resolver la tasa configurada.
+TELESCOPE_PREFERRED_RATES = ["GUIDE", "CENTERING", "FIND", "MAX"]

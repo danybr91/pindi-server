@@ -1,11 +1,6 @@
-"""Smoke test del telescopio por serial directo (protocolo NexStar oficial).
+"""Tests del controlador de telescopio sobre INDI (con cliente simulado).
 
 Uso: python3 tests/test_telescope.py  (desde la raíz del proyecto)
-
-Sustituye el puerto serial por un objeto simulado (inyectado con serial_obj)
-que responde según el manual Celestron y verifica el descubrimiento de posición
-("E#"), el movimiento a tasa fija ("P\x02...") con tracking desactivado/restaurado
-y el manejo de errores de timeout.
 """
 
 import os
@@ -13,93 +8,143 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-
-class FakeSerial:
-    """Reemplaza pyserial: responde a los comandos del protocolo NexStar."""
-
-    def __init__(self, responses=None, no_reply=False):
-        self.responses = responses or {}
-        self.no_reply = no_reply
-        self.writes = []
-        self._buffer = b""
-
-    def reset_input_buffer(self):
-        self._buffer = b""
-
-    def write(self, payload):
-        payload = bytes(payload)
-        self.writes.append(payload)
-        if self.no_reply:
-            return
-        self._buffer += self.responses.get(payload, b"#")
-
-    def read(self, n=1):
-        if self._buffer:
-            out, self._buffer = self._buffer[:n], self._buffer[n:]
-            return out
-        return b""
+from indi import Element, Property  # noqa: E402
 
 
-def _expect_written(fake, payload):
-    assert payload in fake.writes, (
-        f"no se envió {payload!r}; escritos: {[w for w in fake.writes]}"
-    )
+class FakeINDI:
+    """Sustituto mínimo del cliente INDI: registra comandos y muta el almacén."""
+
+    def __init__(self, props):
+        self.props = props  # dict device -> {name: Property}
+        self.sent = []      # (kind, device, name, values)
+        self.listeners = []
+
+    def add_property_listener(self, cb):
+        self.listeners.append(cb)
+
+    def get_property(self, device, name):
+        return self.props.get(device, {}).get(name)
+
+    def wait_property(self, device, name, state=None, timeout=None):
+        prop = self.get_property(device, name)
+        if prop is not None and (state is None or prop.state == state):
+            return prop
+        return prop
+
+    def _notify(self, device, prop):
+        for cb in self.listeners:
+            cb(device, prop)
+
+    def set_switch(self, device, name, values):
+        if isinstance(values, str):
+            values = {values: "On"}
+        self.sent.append(("switch", device, name, dict(values)))
+        prop = self.get_property(device, name)
+        if prop is not None:
+            prop.state = "Ok"
+            for k, v in values.items():
+                if k in prop.elements:
+                    prop.elements[k].value = v
+            self._notify(device, prop)
+
+    def set_number(self, device, name, values):
+        self.sent.append(("number", device, name, dict(values)))
+        prop = self.get_property(device, name)
+        if prop is not None:
+            prop.state = "Ok"
+            for k, v in values.items():
+                if k in prop.elements:
+                    prop.elements[k].value = v
+            self._notify(device, prop)
+
+
+def _prop(device, name, kind, elements, state="Idle", rule="", perm="rw"):
+    p = Property(device, name, kind, {"state": state, "rule": rule, "perm": perm})
+    for ename, evalue in elements.items():
+        p.elements[ename] = Element(ename, evalue)
+    return p
+
+
+def _mkindi():
+    dev = "Telescope Simulator"
+    props = {
+        dev: {
+            "CONNECTION": _prop(dev, "CONNECTION", "switch",
+                                {"CONNECT": "Off", "DISCONNECT": "On"}),
+            "TELESCOPE_MOTION_NS": _prop(dev, "TELESCOPE_MOTION_NS", "switch",
+                                         {"NORTH": "Off", "SOUTH": "Off"}, rule="AtMostOne"),
+            "TELESCOPE_MOTION_WE": _prop(dev, "TELESCOPE_MOTION_WE", "switch",
+                                         {"EAST": "Off", "WEST": "Off"}, rule="AtMostOne"),
+            "TELESCOPE_SLEW_RATE": _prop(dev, "TELESCOPE_SLEW_RATE", "switch",
+                                         {"GUIDE": "Off", "CENTERING": "Off",
+                                          "FIND": "On", "MAX": "Off"}, rule="OneOfMany"),
+            "TELESCOPE_ABORT_MOTION": _prop(dev, "TELESCOPE_ABORT_MOTION", "switch",
+                                            {"ABORT": "Off"}),
+            "EQUATORIAL_EOD_COORD": _prop(dev, "EQUATORIAL_EOD_COORD", "number",
+                                          {"RA": 5.5, "DEC": 10.0}, state="Idle"),
+            "TELESCOPE_TRACK_STATE": _prop(dev, "TELESCOPE_TRACK_STATE", "switch",
+                                           {"TRACK_ON": "Off", "TRACK_OFF": "On"}),
+        },
+    }
+    return FakeINDI(props), dev
 
 
 def main():
-    import config
-    config.SERIAL_RESPONSE_TIMEOUT = 0.3
-    from telescope import NexStarController, TelescopeError
+    from telescope import TelescopeController, _fmt_dec, _fmt_ra
 
-    # --- mock (DEV_MODE) -------------------------------------------------
-    m = NexStarController(mock=True)
-    assert m.available() and m.status()["mock"]
-    m.move("e")
-    ra, dec = m.get_position()
-    assert ":" in ra and "*" in dec
-    m.stop()
-    assert m.get_slew_status() == 0
-    print("OK: mock")
+    indi, dev = _mkindi()
+    tel = TelescopeController(indi, device=dev)
 
-    # --- posición RA/DEC desde "E#" --------------------------------------
-    fake = FakeSerial({b"E#": b"34AB,12CE#"})
-    t = NexStarController(mock=False, serial_obj=fake)
-    assert t.available() and not t.status()["mock"]
-    ra, dec = t.get_position()
-    assert ra == "04:56:15", f"RA inesperada: {ra}"
-    assert dec == "+26*26:39", f"Dec inesperada: {dec}"
-    _expect_written(fake, b"E#")
-    print("OK: posición RA/DEC (E#) -> 04:56:15 / +26*26:39")
+    # --- conexión -----------------------------------------------------
+    tel.connect()
+    assert tel.connected
+    assert ("switch", dev, "CONNECTION", {"CONNECT": "On"}) in indi.sent
 
-    # --- movimiento y parada ----------------------------------------------
-    fake = FakeSerial({b"t#": b"\x01#", b"E#": b"34AB,12CE#"})
-    t = NexStarController(mock=False, serial_obj=fake)
-    t.set_rate(9)
-    assert t.rate == 9
-    t.move("n")
-    assert t.get_slew_status() == 1
-    _expect_written(fake, b"t#")                      # consulta del tracking
-    _expect_written(fake, b"T\x00#")                  # tracking off antes de mover
-    _expect_written(fake, b"P\x02\x11$\t\x00\x00\x00#")  # Alt/DEC positivo, tasa 9
-    t.move("w")
-    _expect_written(fake, b"P\x02\x10%\t\x00\x00\x00#")  # Azm/RA negativo
-    t.stop()
-    assert t.get_slew_status() == 0
-    _expect_written(fake, b"P\x02\x10$\x00\x00\x00\x00#")  # para Azm
-    _expect_written(fake, b"P\x02\x11$\x00\x00\x00\x00#")  # para Alt
-    _expect_written(fake, b"T\x01#")                  # tracking restaurado
-    print("OK: movimiento (P slew) con tracking off y restauración en stop")
+    # --- movimiento ----------------------------------------------------
+    tel.move("north")
+    assert ("switch", dev, "TELESCOPE_MOTION_NS", {"NORTH": "On"}) in indi.sent
+    tel.move("west")
+    assert ("switch", dev, "TELESCOPE_MOTION_WE", {"WEST": "On"}) in indi.sent
 
-    # --- error: el dispositivo no responde ---------------------------------
-    fake = FakeSerial({b"E#": b"34AB,12CE#"}, no_reply=True)
-    t = NexStarController(mock=False, serial_obj=fake)
-    try:
-        t.get_position()
-    except TelescopeError as exc:
-        assert "Sin respuesta" in str(exc)
-    else:
-        raise AssertionError("debería haber lanzado TelescopeError por timeout")
-    print("OK: timeout sin respuesta del telescopio")
+    # --- parar todo ----------------------------------------------------
+    tel.stop()
+    assert ("switch", dev, "TELESCOPE_MOTION_NS",
+            {"NORTH": "Off", "SOUTH": "Off"}) in indi.sent
+    assert ("switch", dev, "TELESCOPE_MOTION_WE",
+            {"EAST": "Off", "WEST": "Off"}) in indi.sent
+
+    # --- tasa de slew ---------------------------------------------------
+    assert tel.set_rate("FIND") == "FIND"
+    assert ("switch", dev, "TELESCOPE_SLEW_RATE", {"FIND": "On"}) in indi.sent
+    # inválida -> cae a una preferida disponible
+    rate = tel.set_rate("NOS_EXISTE")
+    assert rate in ("GUIDE", "CENTERING", "FIND", "MAX")
+
+    # --- goto ------------------------------------------------------------
+    tel.goto(6.25, -30.5)
+    assert ("number", dev, "EQUATORIAL_EOD_COORD",
+            {"RA": 6.25, "DEC": -30.5}) in indi.sent
+
+    # --- tracking y abort -----------------------------------------------
+    tel.tracking(True)
+    assert ("switch", dev, "TELESCOPE_TRACK_STATE", {"TRACK_ON": "On"}) in indi.sent
+    tel.abort()
+    assert ("switch", dev, "TELESCOPE_ABORT_MOTION", {"ABORT": "On"}) in indi.sent
+
+    # --- posición formateada ---------------------------------------------
+    indi.props[dev]["EQUATORIAL_EOD_COORD"].elements["RA"].value = 4.935555
+    indi.props[dev]["EQUATORIAL_EOD_COORD"].elements["DEC"].value = 26.447
+    pos = tel.position()
+    assert pos["ra"] == "04:56:08", pos
+    assert pos["dec"].startswith("+26:26:"), pos
+
+    # --- formateadores ----------------------------------------------------
+    assert _fmt_ra(0) == "00:00:00"
+    assert _fmt_ra(23.999) == "23:59:56"
+    assert _fmt_dec(-0.5) == "-00:30:00"
+    assert _fmt_dec(1.0) == "+01:00:00"
+
+    print("OK: todos los tests del telescopio (INDI)")
 
 
 if __name__ == "__main__":
