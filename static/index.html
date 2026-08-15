@@ -59,7 +59,7 @@
   <span id="bIndi" class="badge off">INDI: ?</span>
   <span id="bCam" class="badge off">Cámara: ?</span>
   <span id="bTel" class="badge off">Telescopio: ?</span>
-  <span id="bRec" class="badge off">Grabando</span>
+  <span id="bRec" class="badge off">Grabación: inactiva</span>
   <span class="grow"></span>
   <span id="clock" class="msg"></span>
 </header>
@@ -445,7 +445,7 @@ async function poll() {
     const rec = s.recording || {};
     $("recStart").disabled = rec.recording;
     $("recStop").disabled = !rec.recording;
-    setBadge($("bRec"), rec.recording, "Grabando" + (rec.recording ? " · " + fmtDur(rec.duration) : ""));
+    setBadge($("bRec"), rec.recording, rec.recording ? "Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
     if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + " · " + rec.frames + " frames";
   } catch (e) { console.warn("poll", e); }
 }
