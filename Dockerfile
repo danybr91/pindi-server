@@ -22,6 +22,10 @@ WORKDIR /app
 
 COPY . /app
 
+# gsc: los simuladores INDI dibujan el cielo con la herramienta `gsc` (Guide
+# Star Catalog), que ya no existe en Debian actual; se instala el shim sintético
+RUN install -m 0755 gsc /usr/local/bin/gsc
+
 RUN mkdir -p /app/recordings /app/logs
 
 EXPOSE 8080
