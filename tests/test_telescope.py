@@ -106,6 +106,27 @@ def main():
     tel.move("west")
     assert ("switch", dev, "TELESCOPE_MOTION_WE", {"WEST": "On"}) in indi.sent
 
+    # --- movimiento con nombres estándar INDI (MOTION_EAST...) ----------
+    indi2, dev2 = _mkindi()
+    std = {
+        "TELESCOPE_MOTION_NS": {"MOTION_NORTH": "Off", "MOTION_SOUTH": "Off"},
+        "TELESCOPE_MOTION_WE": {"MOTION_EAST": "Off", "MOTION_WEST": "Off"},
+    }
+    indi2.props[dev2]["TELESCOPE_MOTION_NS"].elements = {
+        n: Element(n, v) for n, v in std["TELESCOPE_MOTION_NS"].items()}
+    indi2.props[dev2]["TELESCOPE_MOTION_WE"].elements = {
+        n: Element(n, v) for n, v in std["TELESCOPE_MOTION_WE"].items()}
+    tel2 = TelescopeController(indi2, device=dev2)
+    tel2.move("east")
+    assert ("switch", dev2, "TELESCOPE_MOTION_WE", {"MOTION_EAST": "On"}) in indi2.sent
+    tel2.move("north")
+    assert ("switch", dev2, "TELESCOPE_MOTION_NS", {"MOTION_NORTH": "On"}) in indi2.sent
+    tel2.stop()
+    assert ("switch", dev2, "TELESCOPE_MOTION_NS",
+            {"MOTION_NORTH": "Off", "MOTION_SOUTH": "Off"}) in indi2.sent
+    assert ("switch", dev2, "TELESCOPE_MOTION_WE",
+            {"MOTION_EAST": "Off", "MOTION_WEST": "Off"}) in indi2.sent
+
     # --- parar todo ----------------------------------------------------
     tel.stop()
     assert ("switch", dev, "TELESCOPE_MOTION_NS",

@@ -12,6 +12,10 @@ services:
   indiserver:
     build: .
     command: ["python3", "entrypoint.py", "indiserver", "-p", "7624", "indi_simulator_ccd", "indi_simulator_telescope"]
+    ports:
+      # expone el servidor INDI en el host para poder conectarse con otro
+      # cliente (p. ej. KStars, SkyChart/Cartes du Ciel, indi_getprop...)
+      - "7624:7624"
     restart: unless-stopped
 
   app:

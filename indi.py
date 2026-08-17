@@ -353,6 +353,10 @@ class INDIClient:
         kind = _VECTOR_KINDS.get(root)
         if kind is not None:
             self._handle_vector(kind, msg)
+            return
+        # Loguear mensajes INDI no reconocidos
+        logger.debug("INDI msg desconocido: <%s> %s", root, " ".join(
+            '%s="%s"' % (k, v) for k, v in attrs.items()))
 
     def _handle_vector(self, kind, msg):
         attrs = msg["attrs"]
@@ -366,6 +370,7 @@ class INDIClient:
             if prop is None:
                 prop = Property(device, name, kind, attrs)
                 dev[name] = prop
+                logger.info("[%s] Nueva propiedad: %s/%s (%s)", device, name, kind, prop.group or "sin grupo")
             prop.kind = kind
             prop.label = attrs.get("label", prop.label)
             prop.group = attrs.get("group", prop.group)
@@ -375,8 +380,11 @@ class INDIClient:
             prop.message = attrs.get("message", prop.message)
             if attrs.get("timestamp"):
                 prop.timestamp = attrs["timestamp"]
+            old_state = prop.state
             if attrs.get("state"):
                 prop.state = attrs["state"]
+            if prop.state != old_state:
+                logger.info("[%s] %s → estado: %s", device, name, prop.state)
             for child in msg["children"]:
                 cname = child["attrs"].get("name", "")
                 if not cname:
@@ -385,9 +393,13 @@ class INDIClient:
                 elem = prop.elements.get(cname)
                 if elem is None:
                     elem = prop.elements[cname] = Element(cname, value, child["attrs"])
+                    logger.debug("[%s] %s.%s = %r", device, name, cname, value)
                 else:
+                    old_value = elem.value
                     elem.value = value
                     elem.attrs.update(child["attrs"])
+                    if value != old_value:
+                        logger.debug("[%s] %s.%s: %r → %r", device, name, cname, old_value, value)
             self._cond.notify_all()
         for listener in self._property_listeners:
             try:
@@ -485,6 +497,7 @@ class INDIClient:
         self._send_raw(b'<getProperties version="1.7"/>')
 
     def enable_blob(self, device="*", name="*", mode="Also"):
+        logger.debug("INDI → enableBLOB: device=%s name=%s mode=%s", device, name, mode)
         self._send_raw(
             ('<enableBLOB device=%s name=%s>%s</enableBLOB>'
              % (quoteattr(device), quoteattr(name), escape(mode))).encode())
@@ -497,6 +510,8 @@ class INDIClient:
             '<oneSwitch name=%s>%s</oneSwitch>' % (
                 quoteattr(n), "On" if v in (True, "On", 1) else "Off")
             for n, v in values.items())
+        logger.info("INDI → set_switch: %s/%s → %s", device, name,
+                     " ".join('%s=%s' % (k, v) for k, v in values.items()))
         self._send_raw(
             ('<newSwitchVector device=%s name=%s>%s</newSwitchVector>'
              % (quoteattr(device), quoteattr(name), items)).encode())
@@ -505,6 +520,8 @@ class INDIClient:
         items = "".join(
             '<oneNumber name=%s>%r</oneNumber>' % (quoteattr(n), float(v))
             for n, v in values.items())
+        logger.info("INDI → set_number: %s/%s → %s", device, name,
+                     " ".join('%s=%s' % (k, v) for k, v in values.items()))
         self._send_raw(
             ('<newNumberVector device=%s name=%s>%s</newNumberVector>'
              % (quoteattr(device), quoteattr(name), items)).encode())
@@ -513,6 +530,8 @@ class INDIClient:
         items = "".join(
             '<oneText name=%s>%s</oneText>' % (quoteattr(n), escape(str(v)))
             for n, v in values.items())
+        logger.info("INDI → set_text: %s/%s → %s", device, name,
+                     " ".join('%s=%s' % (k, v) for k, v in values.items()))
         self._send_raw(
             ('<newTextVector device=%s name=%s>%s</newTextVector>'
              % (quoteattr(device), quoteattr(name), items)).encode())

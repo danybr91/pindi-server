@@ -141,12 +141,14 @@ class CameraController:
     # -------------------------------------------------------- conexión
 
     def connect(self, timeout=None):
+        logger.info("Conectando cámara: %s", self.device)
         prop = self.indi.wait_property(self.device, CONNECTION, timeout=timeout)
         if prop is None:
             raise CameraError("La cámara '%s' no está disponible en INDI" % self.device)
         if prop.switch(CONNECT_ELEM):
             self.connected = True
             self._start_watchdog()
+            logger.info("Cámara ya conectada: %s", self.device)
             return
         self.indi.set_switch(self.device, CONNECTION, CONNECT_ELEM)
         prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout)
@@ -332,6 +334,7 @@ class CameraController:
     # ------------------------------------------------------- ajustes
 
     def set_exposure(self, value):
+        logger.info("Cámara: exposición → %ss", value)
         prop = self.indi.get_property(self.device, CCD_EXPOSURE)
         if prop is None:
             raise CameraError("La cámara no expone CCD_EXPOSURE")
@@ -339,6 +342,7 @@ class CameraController:
         self.indi.set_number(self.device, CCD_EXPOSURE, {elem: value})
 
     def set_stream_exposure(self, value):
+        logger.info("Cámara: exposición streaming → %ss", value)
         prop = self.indi.get_property(self.device, STREAM_EXPOSURE_PROP)
         if prop is None:
             raise CameraError("La cámara no expone STREAMING_EXPOSURE")
@@ -346,12 +350,15 @@ class CameraController:
         self.indi.set_number(self.device, STREAM_EXPOSURE_PROP, {elem: value})
 
     def set_gain(self, value):
+        logger.info("Cámara: gain → %s", value)
         self._set_number(CCD_GAIN, "CCD_GAIN_VALUE", value)
 
     def set_offset(self, value):
+        logger.info("Cámara: offset → %s", value)
         self._set_number(CCD_OFFSET, "CCD_OFFSET_VALUE", value)
 
     def set_temperature(self, value):
+        logger.info("Cámara: temperatura → %s", value)
         self._set_number(CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM, value)
 
     def _set_number(self, prop_name, elem_name, value):

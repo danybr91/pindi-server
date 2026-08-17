@@ -7,7 +7,7 @@ LOG_FILE = os.path.join(LOG_DIR, "pi-telescope.log")
 MAX_BYTES = 2 * 1024 * 1024
 BACKUP_COUNT = 3
 
-_FMT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
+_FMT = "%(asctime)s | %(levelname)-7s | %(name)-10s | %(message)s"
 
 _configured = False
 
@@ -37,6 +37,9 @@ def setup(level=logging.INFO):
     stream_handler = logging.StreamHandler()
     stream_handler.setFormatter(formatter)
     root.addHandler(stream_handler)
+
+    # Silenciar werkzeug (logs HTTP de cada request) — solo mostrar WARNING+
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
 def get_logger(name):

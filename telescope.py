@@ -53,16 +53,35 @@ def _friendly_rate(elem):
     return elem
 
 DIRECTIONS = {
-    "north": (MOTION_NS, "NORTH"),
-    "south": (MOTION_NS, "SOUTH"),
-    "east": (MOTION_WE, "EAST"),
-    "west": (MOTION_WE, "WEST"),
+    "north": MOTION_NS,
+    "south": MOTION_NS,
+    "east": MOTION_WE,
+    "west": MOTION_WE,
 }
 
-_MOTION_ELEMS = {
-    MOTION_NS: ("NORTH", "SOUTH"),
-    MOTION_WE: ("EAST", "WEST"),
-}
+_MOTION_STD = {"north": "MOTION_NORTH", "south": "MOTION_SOUTH",
+               "east": "MOTION_EAST", "west": "MOTION_WEST"}
+
+_MOTION_ELEMS = (MOTION_NS, MOTION_WE)
+
+
+def _motion_elem(prop, direction):
+    """Resuelve el elemento de movimiento para `direction` en `prop`.
+
+    Los drivers nombran los interruptores de forma distinta: el estándar INDI
+    usa MOTION_EAST/MOTION_WEST/MOTION_NORTH/MOTION_SOUTH, pero algunos usan
+    EAST/WEST/NORTH/SOUTH o etiquetas como "East". Se resuelve por nombre
+    estándar, sufijo/igualdad mayúsculas o etiqueta."""
+    std = _MOTION_STD[direction]
+    if std in prop.elements:
+        return std
+    norm = direction.upper()
+    for name, elem in prop.elements.items():
+        if name.upper() == norm or name.upper().endswith("_" + norm):
+            return name
+        if (elem.label or "").strip().lower() == direction:
+            return name
+    return None
 
 
 def _fmt_ra(hours):
@@ -107,6 +126,7 @@ class TelescopeController:
     # -------------------------------------------------------- conexión
 
     def connect(self, timeout=None):
+        logger.info("Conectando telescopio: %s", self.device)
         prop = self.indi.wait_property(self.device, CONNECTION, timeout=timeout)
         if prop is None:
             raise TelescopeError("El telescopio '%s' no está disponible en INDI" % self.device)
@@ -138,25 +158,32 @@ class TelescopeController:
 
     def move(self, direction):
         direction = str(direction).lower()
-        if direction not in DIRECTIONS:
+        logger.info("Telescopio: movimiento → %s", direction)
+        prop_name = DIRECTIONS.get(direction)
+        if prop_name is None:
             raise TelescopeError("Dirección inválida: %s" % direction)
-        prop_name, elem = DIRECTIONS[direction]
-        self._require(prop_name)
+        prop = self._require(prop_name)
+        elem = _motion_elem(prop, direction)
+        if elem is None:
+            raise TelescopeError("El telescopio no expone el movimiento %s" % direction)
         self.indi.set_switch(self.device, prop_name, elem)
 
     def stop(self):
-        for prop_name in (MOTION_NS, MOTION_WE):
+        logger.info("Telescopio: parar movimiento")
+        for prop_name in _MOTION_ELEMS:
             prop = self.indi.get_property(self.device, prop_name)
             if prop is not None:
                 self.indi.set_switch(
-                    self.device, prop_name, {n: "Off" for n in _MOTION_ELEMS[prop_name]})
+                    self.device, prop_name, {n: "Off" for n in prop.elements})
 
     def abort(self):
+        logger.info("Telescopio: abortar slew")
         self._require(ABORT)
         self.indi.set_switch(self.device, ABORT, "ABORT")
 
     def set_rate(self, name):
         name = str(name).upper()
+        logger.info("Telescopio: tasa slew → %s", name)
         prop = self._require(SLEW_RATE)
         choices = [n for n in prop.elements if not n.endswith("_VALUE")]
         # coincidencia por nombre (SLEW_FIND, FIND, 3x, 3)
@@ -188,6 +215,7 @@ class TelescopeController:
         logger.info("Goto RA=%s DEC=%s", ra_hours, dec_degrees)
 
     def tracking(self, on):
+        logger.info("Telescopio: tracking → %s", "ON" if on else "OFF")
         prop = self._require(TRACKING)
         self.indi.set_switch(self.device, TRACKING, TRACK_ON_ELEM if on else TRACK_OFF_ELEM)
 
