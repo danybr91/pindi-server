@@ -12,6 +12,9 @@
   header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--panel);
            border-bottom:1px solid var(--line); }
   header h1 { font-size:16px; margin:0; }
+  .docs-btn { font-size:11px; padding:3px 8px; background:transparent; border:1px solid var(--dim);
+              color:var(--dim); text-decoration:none; border-radius:4px; }
+  .docs-btn:hover { border-color:var(--accent); color:var(--accent); }
   .badge { padding:2px 10px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
   .badge.on  { background:rgba(46,204,113,.15); color:var(--ok); border-color:var(--ok); }
   .badge.off { background:rgba(231,76,60,.15); color:var(--bad); border-color:var(--bad); }
@@ -21,9 +24,13 @@
   #stageMsg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
               color:var(--dim); pointer-events:none; font-size:15px; }
   #side { overflow-y:auto; border-left:1px solid var(--line); background:var(--bg); }
-  .panel { border-bottom:1px solid var(--line); padding:12px 14px; }
-  .panel h2 { font-size:13px; margin:0 0 10px; color:var(--dim); text-transform:uppercase;
-              letter-spacing:.06em; }
+  .panel { border-bottom:1px solid var(--line); }
+  .panel h2 { font-size:13px; margin:0; padding:10px 14px; color:var(--dim); text-transform:uppercase;
+              letter-spacing:.06em; cursor:pointer; user-select:none; display:flex; align-items:center; }
+  .panel h2::after { content:"\25B6"; font-size:9px; margin-left:8px; transition:transform .15s; }
+  .panel.open h2::after { transform:rotate(90deg); }
+  .panel-body { padding:0 14px 12px; display:none; }
+  .panel.open .panel-body { display:block; }
   .row { display:flex; align-items:center; gap:8px; margin:7px 0; flex-wrap:wrap; }
   .row label { min-width:110px; color:var(--dim); font-size:13px; }
   .row .val { min-width:48px; text-align:right; font-variant-numeric:tabular-nums; color:var(--fg); }
@@ -36,14 +43,36 @@
   button.primary { background:var(--accent); border-color:var(--accent); color:#05111f; font-weight:600; }
   button.danger { border-color:var(--bad); color:var(--bad); }
   button:disabled { opacity:.45; cursor:not-allowed; }
+  button.active { color:var(--ok); border-color:var(--ok); }
   .pad { display:grid; grid-template-columns:repeat(3,52px); gap:6px; justify-content:center; }
   .pad button { height:46px; font-size:18px; }
   #pos { font-variant-numeric:tabular-nums; font-size:15px; }
   table.dyn { width:100%; border-collapse:collapse; font-size:12px; }
   table.dyn td { padding:3px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
   table.dyn input, table.dyn select { width:100%; padding:3px 6px; }
-  #logPre { white-space:pre-wrap; font:11px/1.4 ui-monospace, monospace; max-height:200px;
-            overflow:auto; background:#000; padding:8px; border-radius:6px; color:#9fe8a0; }
+  .log-btn { position:relative; font-size:13px; padding:4px 10px; background:transparent;
+             border:1px solid var(--line); color:var(--dim); border-radius:6px; cursor:pointer; }
+  .log-btn:hover { border-color:var(--accent); color:var(--accent); }
+  .log-badge { position:absolute; top:-6px; right:-8px; min-width:16px; height:16px;
+               background:var(--bad); color:#fff; border-radius:8px; font-size:10px;
+               display:flex; align-items:center; justify-content:center; padding:0 4px;
+               pointer-events:none; line-height:1; }
+  .log-badge:empty { display:none; }
+  .log-overlay { position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:100;
+                 display:none; align-items:center; justify-content:center; }
+  .log-overlay.open { display:flex; }
+  .log-popup { width:min(900px,92vw); max-height:82vh; display:flex; flex-direction:column;
+               background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .log-popup-head { display:flex; align-items:center; gap:10px; padding:10px 14px;
+                    border-bottom:1px solid var(--line); }
+  .log-popup-head h2 { margin:0; font-size:14px; color:var(--dim); flex:1; text-transform:uppercase;
+                       letter-spacing:.06em; }
+  .log-popup-body { flex:1; overflow:auto; padding:0; }
+  #logPre { white-space:pre-wrap; font:11px/1.4 ui-monospace, monospace; margin:0;
+            background:#000; padding:10px 14px; color:#9fe8a0; min-height:200px; }
+  #logPre .log-line { padding:1px 0; border-bottom:1px solid rgba(255,255,255,.04); }
+  #logPre .log-error { color:#e74c3c; }
+  #logPre .log-warning { color:#f39c12; }
   #recList div { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid var(--line);
                  font-size:12px; }
   #recList a { color:var(--accent); text-decoration:none; }
@@ -56,11 +85,13 @@
 <body>
 <header>
   <h1>Pi-Telescope</h1>
+  <a href="/api/docs/" target="_blank" class="docs-btn">API Docs</a>
   <span id="bIndi" class="badge off">INDI: ?</span>
   <span id="bCam" class="badge off">Cámara: ?</span>
   <span id="bTel" class="badge off">Telescopio: ?</span>
   <span id="bRec" class="badge off">Grabación: inactiva</span>
   <span class="grow"></span>
+  <button class="log-btn" id="logBtn">Log<span class="log-badge" id="logBadge"></span></button>
   <span id="clock" class="msg"></span>
 </header>
 
@@ -79,110 +110,102 @@
   <div id="side">
 
     <!-- ============================ CÁMARA ============================ -->
-    <div class="panel">
+    <div class="panel open">
       <h2>Cámara</h2>
-      <div class="row">
-        <button id="camConnect" class="primary">Conectar</button>
-        <button id="camStream">Stream: OFF</button>
-        <button id="camSnapshot" disabled>Instantánea (FITS)</button>
-        <span id="camMsg" class="msg"></span>
+      <div class="panel-body">
+        <div class="row">
+          <select id="camDevice" style="flex:1"></select>
+          <button id="camConnect" class="primary" title="Conectar/Desconectar" style="font-size:18px;line-height:1">&#9654;</button>
+          <button id="camStream" class="active" title="Vista previa (stream)" style="font-size:18px;line-height:1">&#128247;</button>
+        </div>
+        <div id="camProps"></div>
+        <div id="camViewSection">
+          <h3 style="font-size:11px;margin:12px 0 6px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;gap:8px;">Vista previa (solo navegador)<span class="grow"></span><button id="vReset" title="Restablecer valores" style="font-size:11px;padding:2px 6px;">&#8634;</button><button id="vBypass" title="Desactivar filtros" style="font-size:11px;padding:2px 6px;">&#9898;</button></h3>
+          <div class="row"><label>Brillo</label><input type="range" id="vBright" min="0" max="2" step="0.01" value="1">
+            <span class="val" id="vBrightV">1.00</span></div>
+          <div class="row"><label>Contraste</label><input type="range" id="vContrast" min="0" max="2" step="0.01" value="1">
+            <span class="val" id="vContrastV">1.00</span></div>
+          <div class="row"><label>Gamma</label><input type="range" id="vGamma" min="0.2" max="3" step="0.05" value="1">
+            <span class="val" id="vGammaV">1.00</span></div>
+          <div class="row"><label>Saturación</label><input type="range" id="vSat" min="0" max="2" step="0.01" value="1">
+            <span class="val" id="vSatV">1.00</span></div>
+        </div>
       </div>
-      <div class="row"><label>Exposición stream</label>
-        <input type="range" id="streamExp" min="0.01" max="5" step="0.01">
-        <span class="val" id="streamExpV">0.10</span></div>
-      <div class="row"><label>Exposición captura</label>
-        <input type="range" id="exp" min="0.01" max="60" step="0.1">
-        <span class="val" id="expV">1.0</span></div>
-      <div class="row"><label>Brillo (gain)</label>
-        <input type="range" id="gain" min="0" max="1000" step="1">
-        <span class="val" id="gainV">0</span></div>
-      <div class="row"><label>Contraste (offset)</label>
-        <input type="range" id="offset" min="0" max="255" step="1">
-        <span class="val" id="offsetV">0</span></div>
-      <div class="row"><label>Binning</label>
-        <select id="binning"><option>1</option><option>2</option><option>3</option><option>4</option></select>
-        <label>Tipo de frame</label>
-        <select id="frameType">
-          <option value="LIGHT">Light</option><option value="BIAS">Bias</option>
-          <option value="DARK">Dark</option><option value="FLAT">Flat</option>
-        </select></div>
-      <div class="row"><label>Resolución</label>
-        <input type="number" id="resW" min="16" step="16" style="width:70px">
-        <span>×</span>
-        <input type="number" id="resH" min="16" step="16" style="width:70px">
-        <button id="resApply">Aplicar</button></div>
-      <div class="row"><label>Temperatura</label>
-        <input type="range" id="temp" min="-80" max="80" step="1">
-        <span class="val" id="tempV">0</span></div>
-    </div>
-
-    <div class="panel">
-      <h2>Ajustes de vista (solo navegador)</h2>
-      <div class="row"><label>Brillo</label><input type="range" id="vBright" min="0" max="2" step="0.01" value="1">
-        <span class="val" id="vBrightV">1.00</span></div>
-      <div class="row"><label>Contraste</label><input type="range" id="vContrast" min="0" max="2" step="0.01" value="1">
-        <span class="val" id="vContrastV">1.00</span></div>
-      <div class="row"><label>Gamma</label><input type="range" id="vGamma" min="0.2" max="3" step="0.05" value="1">
-        <span class="val" id="vGammaV">1.00</span></div>
-      <div class="row"><label>Saturación</label><input type="range" id="vSat" min="0" max="2" step="0.01" value="1">
-        <span class="val" id="vSatV">1.00</span></div>
-    </div>
-
-    <!-- ========================= TELESCOPIO ========================= -->
-    <div class="panel">
-      <h2>Telescopio</h2>
-      <div class="row">
-        <button id="telConnect" class="primary">Conectar</button>
-        <button id="telStop">Parar</button>
-        <button id="telAbort" class="danger">Abortar slew</button>
-        <span id="telMsg" class="msg"></span>
-      </div>
-      <div class="pad">
-        <span></span><button data-dir="north">▲</button><span></span>
-        <button data-dir="west">◀</button><span></span><button data-dir="east">▶</button>
-        <span></span><button data-dir="south">▼</button><span></span>
-      </div>
-      <div class="row"><label>Velocidad</label>
-        <select id="rate">
-          <option>GUIDE</option><option>CENTERING</option><option selected>FIND</option><option>MAX</option>
-        </select>
-        <label>Tracking</label>
-        <button id="telTrack">OFF</button></div>
-      <div class="row"><label>Posición</label>
-        <span id="pos">RA: --:--:--  DEC: --°--'--"</span></div>
-      <div class="row"><label>Goto RA (h)</label><input type="number" id="gotoRa" step="0.000001" style="width:110px">
-        <label>DEC (°)</label><input type="number" id="gotoDec" step="0.000001" style="width:110px">
-        <button id="gotoBtn">Ir</button></div>
     </div>
 
     <!-- ========================== GRABACIÓN ========================== -->
-    <div class="panel">
+    <div class="panel open">
       <h2>Grabación</h2>
-      <div class="row">
-        <button id="recStart" class="primary">Iniciar</button>
-        <button id="recStop" class="danger" disabled>Detener</button>
-        <span id="recDur" class="msg"></span>
+      <div class="panel-body">
+        <div class="row">
+          <button id="recStart" class="primary" title="Grabar">&#9654;</button>
+          <button id="recStop" class="danger" disabled title="Detener grabación">&#9632;</button>
+          <button id="camSnapshot" disabled title="Instantánea FITS" style="font-size:18px;line-height:1">&#128248;</button>
+          <span id="recDur" class="msg"></span>
+        </div>
+        <div id="recList"></div>
       </div>
-      <div id="recList"></div>
+    </div>
+
+    <!-- ========================= TELESCOPIO ========================= -->
+    <div class="panel open">
+      <h2>Telescopio</h2>
+      <div class="panel-body">
+        <div class="row">
+          <select id="telDevice" style="flex:1"></select>
+          <button id="telConnect" class="primary" title="Conectar/Desconectar" style="font-size:18px;line-height:1">&#9654;</button>
+          <button id="telStop" title="Parar movimiento">&#9632;</button>
+          <button id="telAbort" class="danger" title="Abortar slew">&#9888;</button>
+        </div>
+        <div class="pad">
+          <span></span><button data-dir="north">▲</button><span></span>
+          <button data-dir="west">◀</button><span></span><button data-dir="east">▶</button>
+          <span></span><button data-dir="south">▼</button><span></span>
+        </div>
+        <div class="row"><label>Velocidad</label>
+          <select id="rate">
+            <option>GUIDE</option><option>CENTERING</option><option selected>FIND</option><option>MAX</option>
+          </select>
+          <label>Tracking</label>
+          <button id="telTrack">OFF</button></div>
+        <div class="row"><label>Posición</label>
+          <span id="pos">RA: --:--:--  DEC: --°--'--"</span></div>
+        <div class="row"><label>Goto RA (h)</label><input type="number" id="gotoRa" step="0.000001" style="width:110px">
+          <label>DEC (°)</label><input type="number" id="gotoDec" step="0.000001" style="width:110px">
+          <button id="gotoBtn">Ir</button></div>
+      </div>
     </div>
 
     <!-- ========================== PROPIEDADES ========================= -->
     <div class="panel">
       <h2>Propiedades INDI (dinámicas)</h2>
-      <div class="row">
-        <select id="dynDevice" style="flex:1"></select>
-        <button id="dynRefresh">Refrescar</button>
+      <div class="panel-body">
+        <div class="row">
+          <select id="dynDevice" style="flex:1"></select>
+          <button id="dynRefresh">Refrescar</button>
+        </div>
+        <table class="dyn" id="dynTable"></table>
       </div>
-      <table class="dyn" id="dynTable"></table>
     </div>
 
-    <!-- ============================ LOGS ============================= -->
-    <div class="panel">
+    </div>
+
+  </div>
+</div>
+
+<!-- ============================ LOG POPUP ============================ -->
+<div class="log-overlay" id="logOverlay">
+  <div class="log-popup">
+    <div class="log-popup-head">
       <h2>Log</h2>
-      <button id="logRefresh">Actualizar</button>
+      <button id="logScrollBtn" title="Volver al final" style="display:none">&#8595;</button>
+      <button id="logClear" title="Limpiar log">Limpiar</button>
+      <button id="logFullscreen" title="Abrir log completo en nueva pestaña">Pantalla completa</button>
+      <button id="logClose" title="Cerrar">&times;</button>
+    </div>
+    <div class="log-popup-body" id="logBody">
       <pre id="logPre"></pre>
     </div>
-
   </div>
 </div>
 
@@ -197,104 +220,282 @@ async function api(method, url, body) {
   const r = await fetch(url, opts);
   let j = null;
   try { j = await r.json(); } catch (e) {}
-  if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ("HTTP " + r.status));
+  if (!r.ok || (j && j.ok === false)) {
+    const msg = (j && j.error) || ("HTTP " + r.status);
+    fetch("/api/logs", { method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ level: "ERROR", msg }) }).catch(() => {});
+    throw new Error(msg);
+  }
   return j && j.data;
 }
 const deb = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const fmtBytes = n => n > 1e6 ? (n/1e6).toFixed(1)+" MB" : n > 1e3 ? (n/1e3).toFixed(0)+" kB" : n+" B";
 const fmtDur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return (h?h+"h ":"")+m+"m "+String(s%60).padStart(2,"0")+"s"; };
 
+// --------------------------------------------------------------- log popup
+let _logUnseenCount = 0;
+let _logAutoScroll = true;
+let _inErrorBlock = false;
+const _logBadge = $("logBadge");
+const _logOverlay = $("logOverlay");
+const _logPre = $("logPre");
+const _logBody = $("logBody");
+const _logScrollBtn = $("logScrollBtn");
+const _LOG_TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/;
+
+function _pushLog(level, msg) {
+  const now = new Date().toLocaleTimeString("es-ES");
+  const line = now + " | " + level.padEnd(7) + " | " + msg;
+  _appendLogLine(line);
+  if (level === "ERROR" || level === "WARNING") {
+    _logUnseenCount++;
+    _logBadge.textContent = _logUnseenCount;
+  }
+}
+
+function _appendLogLine(line) {
+  const isNewEntry = _LOG_TS_RE.test(line);
+  if (isNewEntry) _inErrorBlock = false;
+
+  const span = document.createElement("span");
+  span.className = "log-line";
+  if (_inErrorBlock || line.includes("| ERROR ")) {
+    span.classList.add("log-error");
+    if (isNewEntry && line.includes("| ERROR ")) _inErrorBlock = true;
+  } else if (line.includes("| WARNING ")) {
+    span.classList.add("log-warning");
+  }
+  span.textContent = line;
+  _logPre.appendChild(span);
+  _logPre.appendChild(document.createTextNode("\n"));
+  if (_logAutoScroll) _logPre.scrollTop = _logPre.scrollHeight;
+}
+
+function _clearLog() {
+  _logPre.textContent = "";
+  _inErrorBlock = false;
+  _logUnseenCount = 0;
+  _logBadge.textContent = "";
+  fetch("/api/logs/clear", { method: "POST" }).catch(() => {});
+}
+
+_logBody.addEventListener("scroll", () => {
+  const atBottom = _logBody.scrollHeight - _logBody.scrollTop - _logBody.clientHeight < 40;
+  _logAutoScroll = atBottom;
+  _logScrollBtn.style.display = atBottom ? "none" : "";
+});
+
+_logScrollBtn.addEventListener("click", () => {
+  _logPre.scrollTop = _logPre.scrollHeight;
+  _logAutoScroll = true;
+  _logScrollBtn.style.display = "none";
+});
+
+$("logBtn").onclick = () => { _logOverlay.classList.add("open"); _logUnseenCount = 0; _logBadge.textContent = ""; };
+$("logClose").onclick = () => _logOverlay.classList.remove("open");
+_logOverlay.onclick = e => { if (e.target === _logOverlay) _logOverlay.classList.remove("open"); };
+$("logClear").onclick = _clearLog;
+$("logFullscreen").onclick = () => window.open("/api/logs/raw", "_blank");
+
 // ------------------------------------------------------------- canvas / vista
 const view = $("view"), ctx = view.getContext("2d");
-const src = document.createElement("img");
-let haveImg = false;
-let videoActive = false;
-src.onload = () => { haveImg = true; if (videoActive) $("stageMsg").style.display = "none"; };
-src.onerror = () => { haveImg = false; };
-function startVideo() {
-  videoActive = true;
-  $("stageMsg").style.display = "none";
-  src.src = "/stream/mjpeg?" + Date.now();
-}
-function stopVideo() {
-  videoActive = false;
-  haveImg = false;
-  ctx.clearRect(0, 0, view.width || innerWidth, view.height || innerHeight);
-  $("stageMsg").style.display = "";
-}
+
 function fit() {
   view.width = view.clientWidth || innerWidth;
   view.height = view.clientHeight || innerHeight;
-  if (videoActive && haveImg && src.naturalWidth) ctx.drawImage(src, 0, 0, view.width, view.height);
 }
 window.addEventListener("resize", deb(fit, 120));
+
+// --------------------------------------------------------------- acordeón
+document.querySelectorAll(".panel h2").forEach(h2 => {
+  h2.addEventListener("click", () => h2.closest(".panel").classList.toggle("open"));
+});
+
 function setGamma(exp) {
   const f = document.querySelector("#gamma feFuncR");
   f.setAttribute("exponent", exp);
 }
-function draw() {
-  if (videoActive && haveImg && src.naturalWidth) {
-    const b = $("vBright").value, c = $("vContrast").value, s = $("vSat").value;
-    ctx.filter = "url(#gamma) brightness(" + b + ") contrast(" + c + ") saturate(" + s + ")";
-    ctx.drawImage(src, 0, 0, view.width, view.height);
-  } else if (!videoActive) {
-    ctx.clearRect(0, 0, view.width, view.height);
-  }
-  requestAnimationFrame(draw);
+
+function _drawFilters() {
+  if (_bypassActive) { ctx.filter = "none"; return; }
+  const b = $("vBright").value, c = $("vContrast").value, s = $("vSat").value;
+  ctx.filter = "url(#gamma) brightness(" + b + ") contrast(" + c + ") saturate(" + s + ")";
 }
+
+// --- Streaming via frame polling (low CPU, works in all browsers) ---
+// Each poll fetches the latest JPEG from /stream/frame. On a LAN at 10fps,
+// the per-request overhead is negligible (<1ms). No persistent connection,
+// no threads held by Flask — each request is fast and done.
+
+let _pollActive = false;
+let _pendingFrame = false;
+
+async function _pollFrame() {
+  if (!_pollActive) return;
+  if (_pendingFrame) return;
+  _pendingFrame = true;
+  try {
+    const resp = await fetch("/stream/frame");
+    if (resp.status === 204) {
+      _pendingFrame = false;
+      if (_pollActive) requestAnimationFrame(_pollFrame);
+      return;
+    }
+    const blob = await resp.blob();
+    const bmp = await createImageBitmap(blob);
+    if (_pollActive) {
+      _drawFilters();
+      ctx.drawImage(bmp, 0, 0, view.width, view.height);
+      if ($("stageMsg").style.display !== "none") $("stageMsg").style.display = "none";
+    }
+    bmp.close();
+  } catch (e) {
+    console.warn("frame poll error:", e);
+  }
+  _pendingFrame = false;
+  if (_pollActive) requestAnimationFrame(_pollFrame);
+}
+
+function startVideo() {
+  if (_pollActive) return;
+  _pollActive = true;
+  $("stageMsg").style.display = "none";
+  requestAnimationFrame(_pollFrame);
+}
+
+function stopVideo() {
+  _pollActive = false;
+  _pendingFrame = false;
+  ctx.clearRect(0, 0, view.width || innerWidth, view.height || innerHeight);
+  $("stageMsg").style.display = "";
+}
+
 ["vBright","vContrast","vSat"].forEach(id => $(id).oninput = () =>
   $(id + "V").textContent = Number($(id).value).toFixed(2));
 $("vGamma").oninput = function(){ $("vGammaV").textContent = Number(this.value).toFixed(2); setGamma(this.value); };
-fit(); draw();
+function _resetView() {
+  $("vBright").value = 1; $("vContrast").value = 1; $("vGamma").value = 1; $("vSat").value = 1;
+  ["vBright","vContrast","vSat"].forEach(id => $(id + "V").textContent = "1.00");
+  $("vGammaV").textContent = "1.00"; setGamma(1);
+}
+let _bypassActive = false;
+function _setBypass() {
+  _bypassActive = !_bypassActive;
+  $("vBypass").style.color = _bypassActive ? "var(--accent)" : "";
+  $("vBypass").title = _bypassActive ? "Activar filtros" : "Desactivar filtros";
+  ["vBright","vContrast","vGamma","vSat"].forEach(id => $(id).disabled = _bypassActive);
+}
+$("vReset").onclick = _resetView;
+$("vBypass").onclick = _setBypass;
+fit();
 
 // ------------------------------------------------------------------ cámara
 let camBusy = false;
 async function camAction(action) {
   if (camBusy) return; camBusy = true;
-  try { await api("POST", "/api/camera/" + action); } catch (e) { $("camMsg").textContent = e.message; }
+  try { await api("POST", "/api/camera/" + action); } catch (e) {}
   finally { camBusy = false; }
 }
 $("camConnect").onclick = async function(){
-  const connecting = this.textContent.trim() === "Conectar";
+  const wasConnected = this.textContent.trim() === "\u23F9";
   this.disabled = true;
   try {
-    if (connecting) await api("POST", "/api/camera/connect");
-    else await api("POST", "/api/camera/disconnect");
-  } catch (e) { $("camMsg").textContent = e.message; }
+    if (wasConnected) await api("POST", "/api/camera/disconnect");
+    else await api("POST", "/api/camera/connect");
+  } catch (e) {}
   this.disabled = false;
 };
 $("camStream").onclick = async function(){
   try {
-    if (this.textContent.includes("OFF")) await api("POST", "/api/camera/stream/start");
-    else await api("POST", "/api/camera/stream/stop");
-  } catch (e) { $("camMsg").textContent = e.message; }
+    if (this.classList.contains("active")) await api("POST", "/api/camera/stream/stop");
+    else await api("POST", "/api/camera/stream/start");
+  } catch (e) {}
 };
 $("camSnapshot").onclick = async function(){
   this.disabled = true;
-  try { await api("POST", "/api/camera/snapshot", { exposure: parseFloat($("exp").value) }); $("camMsg").textContent = "Instantánea guardada"; }
-  catch (e) { $("camMsg").textContent = e.message; }
+  try { await api("POST", "/api/camera/snapshot", {}); _pushLog("INFO", "Instantánea guardada"); }
+  catch (e) {}
   this.disabled = false;
 };
-function bindSetting(rangeId, key) {
-  $(rangeId).addEventListener("change", deb(() => {
-    const body = {}; body[key] = parseFloat($(rangeId).value);
-    api("POST", "/api/camera/settings", body).catch(e => $("camMsg").textContent = e.message);
-  }, 250));
+
+// ---- controles dinámicos de cámara (construidos desde INDI) ----
+const _camPropState = {};
+const _SKIP_PROPS = new Set(["resolution_width", "resolution_height"]);
+const _CAM_LABELS = {
+  exposure: "Exposición", gain: "Gain", offset: "Offset",
+  temperature: "Temperatura", stream_exposure: "Exp. stream",
+  binning: "Binning", frame_type: "Tipo de frame",
+};
+const _CAM_ORDER = ["frame_type", "exposure", "stream_exposure", "binning", "gain", "offset", "temperature"];
+function _camPropKey(name) { return "cp_" + name; }
+function _sendProp(name, value) {
+  api("POST", "/api/camera/property", { name, value }).catch(() => {});
 }
-bindSetting("streamExp", "stream_exposure");
-bindSetting("exp", "exposure");
-bindSetting("gain", "gain");
-bindSetting("offset", "offset");
-bindSetting("temp", "temperature");
-$("binning").onchange = () =>
-  api("POST", "/api/camera/settings", { binning: parseInt($("binning").value) })
-     .catch(e => $("camMsg").textContent = e.message);
-$("frameType").onchange = () =>
-  api("POST", "/api/camera/settings", { frame_type: $("frameType").value })
-     .catch(e => $("camMsg").textContent = e.message);
-$("resApply").onclick = () =>
-  api("POST", "/api/camera/settings", { resolution: { width: +$("resW").value, height: +$("resH").value } })
-     .catch(e => $("camMsg").textContent = e.message);
+function buildCamProps(props) {
+  const c = $("camProps");
+  if (!props) { c.innerHTML = ""; return; }
+  const prevFocus = document.activeElement && document.activeElement.closest("#camProps");
+  const prevName = prevFocus && prevFocus.dataset && prevFocus.dataset.propname;
+  const ordered = Object.entries(props).sort((a, b) => {
+    const ai = _CAM_ORDER.indexOf(a[0]), bi = _CAM_ORDER.indexOf(b[0]);
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+  });
+  for (const [name, info] of ordered) {
+    if (_SKIP_PROPS.has(name)) continue;
+    if (_camPropState[name] && JSON.stringify(_camPropState[name]) === JSON.stringify(info)) continue;
+    _camPropState[name] = info;
+    let row = c.querySelector('[data-propname="'+name+'"]');
+    if (info.options) {
+      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
+      row.innerHTML = "";
+      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || name; row.appendChild(lbl);
+      const sel = document.createElement("select"); sel.style.flex = "1";
+      for (const [k, v] of Object.entries(info.options)) {
+        const o = document.createElement("option"); o.value = k; o.textContent = v; sel.appendChild(o);
+      }
+      sel.value = (info.value && info.value[0]) || "";
+      sel.onchange = () => _sendProp(name, sel.value);
+      row.appendChild(sel);
+    } else if (info.readonly) {
+      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
+      row.innerHTML = "";
+      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || info.label || name; row.appendChild(lbl);
+      const val = document.createElement("span"); val.className = "val"; val.style.flex = "1";
+      val.textContent = info.step < 1 ? (+info.value).toFixed(2) : (+info.value).toFixed(0);
+      row.appendChild(val);
+    } else {
+      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
+      row.innerHTML = "";
+      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || info.label || name; row.appendChild(lbl);
+      const rng = document.createElement("input"); rng.type = "range";
+      rng.min = info.min; rng.max = info.max; rng.step = info.step; rng.value = info.value;
+      rng.style.flex = "1";
+      const val = document.createElement("span"); val.className = "val"; val.textContent = info.value;
+      rng.oninput = () => val.textContent = (+rng.value).toFixed(info.step < 1 ? 2 : 0);
+      rng.onchange = deb(() => _sendProp(name, parseFloat(rng.value)), 250);
+      row.appendChild(rng); row.appendChild(val);
+    }
+  }
+}
+function updateCamProps(props) {
+  if (!props) return;
+  for (const [name, info] of Object.entries(props)) {
+    if (_SKIP_PROPS.has(name)) continue;
+    const row = $('camProps').querySelector('[data-propname="'+name+'"]');
+    if (!row) continue;
+    if (info.options) {
+      const sel = row.querySelector("select");
+      if (sel && document.activeElement !== sel) sel.value = (info.value && info.value[0]) || "";
+    } else if (info.readonly) {
+      const val = row.querySelector(".val");
+      if (val) val.textContent = info.step < 1 ? (+info.value).toFixed(2) : (+info.value).toFixed(0);
+    } else {
+      const rng = row.querySelector("input[type=range]");
+      const valSpan = row.querySelector(".val");
+      if (rng && document.activeElement !== rng) { rng.value = info.value; if (valSpan) valSpan.textContent = (+info.value).toFixed(info.step < 1 ? 2 : 0); }
+    }
+  }
+}
 
 // -------------------------------------------------------------- telescopio
 let telDir = null;
@@ -307,34 +508,34 @@ document.querySelectorAll(".pad button[data-dir]").forEach(btn => {
 $("telConnect").onclick = async function(){
   this.disabled = true;
   try {
-    const connecting = this.textContent.trim() === "Conectar";
-    if (connecting) await api("POST", "/api/telescope/connect");
-    else await api("POST", "/api/telescope/disconnect");
-  } catch (e) { $("telMsg").textContent = e.message; }
+    const wasConnected = this.textContent.trim() === "\u23F9";
+    if (wasConnected) await api("POST", "/api/telescope/disconnect");
+    else await api("POST", "/api/telescope/connect");
+  } catch (e) {}
   this.disabled = false;
 };
-$("telStop").onclick = () => api("POST", "/api/telescope/stop").catch(e => $("telMsg").textContent = e.message);
-$("telAbort").onclick = () => api("POST", "/api/telescope/abort").catch(e => $("telMsg").textContent = e.message);
+$("telStop").onclick = () => api("POST", "/api/telescope/stop").catch(() => {});
+$("telAbort").onclick = () => api("POST", "/api/telescope/abort").catch(() => {});
 $("rate").onchange = () =>
-  api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(e => $("telMsg").textContent = e.message);
+  api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
 $("telTrack").onclick = () => {
   const btn = $("telTrack");
   api("POST", "/api/telescope/tracking", { on: !btn.textContent.includes("ON") })
-     .catch(e => $("telMsg").textContent = e.message);
+     .catch(() => {});
 };
 $("gotoBtn").onclick = () =>
   api("POST", "/api/telescope/goto", { ra: +$("gotoRa").value, dec: +$("gotoDec").value })
-     .catch(e => $("telMsg").textContent = e.message);
+     .catch(() => {});
 
 // ---------------------------------------------------------------- grabación
 let recT0 = 0;
 $("recStart").onclick = async function(){
   try { await api("POST", "/api/record/start"); recT0 = Date.now(); loadRecordings(); }
-  catch (e) { $("recDur").textContent = e.message; }
+  catch (e) {}
 };
 $("recStop").onclick = async function(){
   try { const info = await api("POST", "/api/record/stop"); $("recDur").textContent = fmtDur(info.duration) + " · " + info.frames + " frames"; loadRecordings(); }
-  catch (e) { $("recDur").textContent = e.message; }
+  catch (e) {}
 };
 async function loadRecordings() {
   try {
@@ -413,12 +614,51 @@ async function loadDyn() {
 }
 $("dynRefresh").onclick = loadDyn;
 
+// ----------------------------------------------------------- selectores de dispositivo
+let _camDevices = [], _telDevices = [];
+async function loadDevices() {
+  try {
+    const data = await api("GET", "/api/devices/available");
+    const camSel = $("camDevice"), telSel = $("telDevice");
+    _camDevices = data.cameras || [];
+    _telDevices = data.telescopes || [];
+    // Popular selector de cámara
+    const prevCam = camSel.value || data.active_camera;
+    camSel.innerHTML = "";
+    _camDevices.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; camSel.appendChild(o); });
+    if (_camDevices.includes(prevCam)) camSel.value = prevCam;
+    // Popular selector de telescopio
+    const prevTel = telSel.value || data.active_telescope;
+    telSel.innerHTML = "";
+    _telDevices.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; telSel.appendChild(o); });
+    if (_telDevices.includes(prevTel)) telSel.value = prevTel;
+  } catch (e) { console.warn("loadDevices", e); }
+}
+$("camDevice").onchange = async function(){
+  try {
+    await api("POST", "/api/camera/device", { device: this.value });
+    _pushLog("INFO", "Cámara cambiada a " + this.value);
+  } catch (e) {}
+};
+$("telDevice").onchange = async function(){
+  try {
+    await api("POST", "/api/telescope/device", { device: this.value });
+    _pushLog("INFO", "Telescopio cambiado a " + this.value);
+  } catch (e) {}
+};
+
 // -------------------------------------------------------------------- logs
 async function loadLogs() {
-  try { const d = await api("GET", "/api/logs?level="); $("logPre").textContent = d.log; }
-  catch (e) {}
+  try {
+    const d = await api("GET", "/api/logs?level=");
+    _logPre.textContent = "";
+    _inErrorBlock = false;
+    d.log.split("\n").forEach(line => {
+      if (!line.trim()) return;
+      _appendLogLine(line);
+    });
+  } catch (e) {}
 }
-$("logRefresh").onclick = loadLogs;
 
 // ------------------------------------------------------------------ polling
 function setBadge(el, on, text) {
@@ -433,32 +673,34 @@ async function poll() {
 
     const cam = s.camera;
     setBadge($("bCam"), cam.connected, "Cámara: " + (cam.connected ? "conectada" : "apagada"));
-    $("camStream").textContent = "Stream: " + (cam.streaming ? "ON" : "OFF");
-    $("camConnect").textContent = cam.connected ? "Desconectar" : "Conectar";
+    $("camConnect").textContent = cam.connected ? "\u23F9" : "\u25B6";
+    $("camConnect").title = cam.connected ? "Desconectar" : "Conectar";
+    if (cam.streaming) $("camStream").classList.add("active"); else $("camStream").classList.remove("active");
+    $("camStream").style.opacity = cam.streaming ? "1" : ".45";
     $("camSnapshot").disabled = !cam.connected;
+    $("camViewSection").style.display = cam.connected ? "" : "none";
     $("camConnect").disabled = false;
     const wantVideo = cam.connected && cam.streaming;
-    if (wantVideo !== videoActive) {
+    if (wantVideo !== _pollActive) {
       if (wantVideo) startVideo(); else stopVideo();
     }
     if (lastCamConn !== cam.connected) { lastCamConn = cam.connected; loadDyn(); }
 
     const tel = s.telescope;
     setBadge($("bTel"), tel.connected, "Telescopio: " + (tel.connected ? "conectado" : "apagado"));
-    $("telConnect").textContent = tel.connected ? "Desconectar" : "Conectar";
+    $("telConnect").textContent = tel.connected ? "\u23F9" : "\u25B6";
+    $("telConnect").title = tel.connected ? "Desconectar" : "Conectar";
     $("telTrack").textContent = (tel.tracking && String(tel.tracking).includes("On")) ? "ON" : "OFF";
     if (tel.position) $("pos").textContent = "RA: " + tel.position.ra + "  DEC: " + tel.position.dec + "  [" + tel.position.state + "]";
 
-    // reflejar ajustes de cámara (sin pisar controles en uso)
-    if (cam.stream_exposure != null && !$("streamExp").matches(":focus")) { $("streamExp").value = cam.stream_exposure; $("streamExpV").textContent = (+cam.stream_exposure).toFixed(2); }
-    if (cam.exposure != null && !$("exp").matches(":focus")) { $("exp").value = cam.exposure; $("expV").textContent = (+cam.exposure).toFixed(2); }
-    if (cam.gain != null && !$("gain").matches(":focus")) { $("gain").value = cam.gain; $("gainV").textContent = cam.gain; }
-    if (cam.offset != null && !$("offset").matches(":focus")) { $("offset").value = cam.offset; $("offsetV").textContent = cam.offset; }
-    if (cam.temperature != null && !$("temp").matches(":focus")) { $("temp").value = cam.temperature; $("tempV").textContent = cam.temperature; }
-    if (cam.binning && !$("binning").matches(":focus")) $("binning").value = String(cam.binning);
-    if (cam.frame_type && cam.frame_type.length && !$("frameType").matches(":focus"))
-      $("frameType").value = cam.frame_type[0].replace(/^FRAME_/, "");
-    if (cam.resolution) { $("resW").value = cam.resolution.width; $("resH").value = cam.resolution.height; }
+    // reflejar propiedades de cámara desde INDI
+    if (cam.connected && cam.properties) {
+      if (!document.querySelector("#camProps .row")) buildCamProps(cam.properties);
+      else updateCamProps(cam.properties);
+    } else if (!cam.connected) {
+      $("camProps").innerHTML = "";
+      for (const k in _camPropState) delete _camPropState[k];
+    }
 
     const rec = s.recording || {};
     $("recStart").disabled = rec.recording;
@@ -470,8 +712,9 @@ async function poll() {
 setInterval(poll, 1500);
 setInterval(loadLogs, 4000);
 setInterval(loadRecordings, 6000);
+setInterval(loadDevices, 5000);
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("es-ES"); }, 1000);
-poll(); loadDyn(); loadLogs(); loadRecordings();
+poll(); loadDyn(); loadLogs(); loadRecordings(); loadDevices();
 </script>
 </body>
 </html>

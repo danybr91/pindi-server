@@ -19,8 +19,9 @@ sistema sin hardware real, en Docker o de forma nativa.
 ```
 
 - El **video en vivo** llega como BLOB MJPEG de la propiedad `CCD1` por la misma
-  conexión INDI (TCP 7624) y se sirve al navegador como MJPEG multipart
-  (`/stream/mjpeg`).
+  conexión INDI (TCP 7624). El navegador hace polling de frames individuales via
+  `GET /stream/frame` (JPEG por request, sin conexión persistente). También
+  existe `/stream/mjpeg` (multipart) como endpoint alternativo.
 - El **control de la cámara** (exposición, gain, offset, binning, frame, tipo de
   frame, temperatura, streaming, instantánea FITS) son propiedades INDI estándar.
 - El **control del telescopio** (movimiento, velocidad de slew, goto RA/Dec,
@@ -32,7 +33,8 @@ sistema sin hardware real, en Docker o de forma nativa.
 
 - Un servidor INDI: paquete `indi-bin` (indiserver + drivers) en la misma máquina
   o en un contenedor.
-- Python 3.9+ y `flask` (`python3-flask` en Debian).
+- Python 3.9+, `flask` (`python3-flask` en Debian), `waitress` (WSGI de
+  producción, cae al servidor de desarrollo Flask si no está instalado).
 - Opcional: `xplanet` para que el simulador de cámara dibuje los planetas.
 
 ## Instalación y arranque (Docker, recomendado)
@@ -61,7 +63,37 @@ En ejecución nativa la app **lanza su propio `indiserver`** con `INDI_DRIVERS`
 `INDI_HOST:INDI_PORT` (127.0.0.1:7624). El log del indiserver queda en
 `logs/indiserver.log`.
 
-Abrir en la tablet: `http://<ip>:8080`
+### Producción (Raspberry Pi)
+
+La app usa **waitress** automáticamente si está instalado. Si no, cae al
+servidor de desarrollo de Flask (funcional pero no recomendado para producción).
+
+```bash
+# Instalar waitress (si no hay internet, copiar el .whl y:
+python3 -m pip install --break-system-packages --no-deps waitress-*.whl
+
+# Si la cámara USB usa indi_v4l2_ccd, mediamtx NO puede estar activo
+# (ambos pelean por /dev/video0).
+sudo systemctl stop mediamtx.service
+sudo systemctl disable mediamtx.service
+
+# Arrancar en background
+cd /opt/pi-server
+nohup python3 app.py > /dev/null 2>&1 &
+
+# Verificar
+pgrep -fa "python3 app.py"
+curl -s http://localhost:8080/api/status | python3 -m json.tool
+```
+
+En la consola se ve `Arrancando waitress en 0.0.0.0:8080` cuando usa waitress,
+o `usando servidor de desarrollo Flask` cuando cae al fallback.
+
+La app detecta automáticamente la cámara (`V4L2 CCD`) y el telescopio
+(`Celestron GPS`) por sus propiedades INDI. Al conectar la cámara se inicia
+el stream automáticamente.
+
+Abrir en la tablet/navegador: `http://<ip>:8080`
 
 ## Configuración (`config.py` y variables de entorno)
 
@@ -85,11 +117,13 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 ## Uso
 
 ### Cámara
-- **Conectar**: envía `CONNECTION → CONNECT`.
-- **Streaming**: al iniciar se fuerza el encoder **MJPEG** (`CCD_STREAM_ENCODER`),
-  se ajusta `STREAMING_EXPOSURE` y el límite de fps, y se arranca
-  `CCD_VIDEO_STREAM → STREAM_ON`. Los frames llegan como BLOB `CCD1`
-  (`.stream_jpg`).
+- **Conectar** (▶): envía `CONNECTION → CONNECT` y auto-inicia el streaming.
+  El botón cambia a ⏹ al desconectar.
+- **Vista previa** (📷): activa/desactiva el stream. Se ilumina en verde
+  cuando está activo. Al iniciar se fuerza el encoder **MJPEG**
+  (`CCD_STREAM_ENCODER`), se ajusta `STREAMING_EXPOSURE` y el límite de fps,
+  y se arranca `CCD_VIDEO_STREAM → STREAM_ON`. Los frames llegan como BLOB
+  `CCD1` (`.stream_jpg`).
 - **Ajustes**: exposición (stream y captura), brillo → `CCD_GAIN`, contraste →
   `CCD_OFFSET`, binning → `CCD_BINNING`, tipo de frame → `CCD_FRAME_TYPE`,
   resolución → `CCD_FRAME`, temperatura → `CCD_TEMPERATURE`. Cualquier otra
@@ -123,8 +157,10 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 | `POST /api/camera/connect` / `disconnect` | Conectar / desconectar la cámara |
 | `POST /api/camera/stream/start` / `stop` | Arrancar / parar el streaming |
 | `POST /api/camera/settings` | Cambiar ajustes `{gain, offset, exposure, ...}` |
+| `POST /api/camera/property` | Ajuste genérico `{name, value}` (rutea al setter INDI correcto) |
 | `POST /api/camera/snapshot` | Captura FITS `{exposure}` |
-| `GET /stream/mjpeg` | Stream MJPEG multipart |
+| `GET /stream/mjpeg` | Stream MJPEG multipart (alternativo) |
+| `GET /stream/frame` | Último frame como JPEG individual (usado por el navegador) |
 | `GET /api/telescope/status` | Estado del telescopio |
 | `GET /api/telescope/position` | RA/Dec y estado |
 | `POST /api/telescope/move` | `{dir: north\|south\|east\|west}` |

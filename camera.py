@@ -17,6 +17,7 @@ import threading
 import time
 
 import config
+from indi import STATE_ALERT
 from log import get_logger
 
 logger = get_logger("camera")
@@ -49,6 +50,7 @@ CCD1 = "CCD1"
 # Si el stream no entrega frames en este tiempo (segundos) se reinicia solo.
 STREAM_STALL_TIMEOUT = 5.0
 _WATCHDOG_INTERVAL = 2.0
+_WATCHDOG_MAX_RESTARTS = 5
 
 # Ajustes de la interfaz -> (propiedad INDI, elemento preferido). El nombre de
 # elemento depende del driver (p. ej. el simulador usa "GAIN"/"OFFSET" en vez
@@ -91,9 +93,41 @@ class CameraController:
         self.connected = False
         self.last_error = ""
         self._watchdog_stop = threading.Event()
+        self._watchdog_restarts = 0
         self._watchdog_thread = None
         self._stream_since = 0.0
         indi.add_property_listener(self._on_property)
+
+    def detect_device(self):
+        """Busca un dispositivo cámara entre los disponibles en INDI."""
+        devices = self.indi.list_devices()
+        logger.debug("Cámara detectando entre: %s", devices)
+        for name in devices:
+            props = self.indi.devices.get(name, {})
+            prop_names = set(props.keys())
+            if "CCD1" in prop_names or "CCD_EXPOSURE" in prop_names:
+                logger.info("Cámara auto-detectada (propiedades): %s", name)
+                return name
+        # Detectar por nombre conocido de driver CCD
+        _CAM_KEYWORDS = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
+        for name in devices:
+            lower = name.lower()
+            if any(k in lower for k in _CAM_KEYWORDS):
+                logger.info("Cámara auto-detectada (nombre): %s", name)
+                return name
+        return None
+
+    def set_device(self, device):
+        """Cambia el dispositivo activo."""
+        was_connected = self.connected
+        if was_connected:
+            self.disconnect()
+        self.device = device
+        self.connected = False
+        self.streaming = False
+        self.last_frame_time = 0
+        self.latest_frame = None
+        logger.info("Cámara cambiada a: %s", device)
 
     # --------------------------------------------------------- estado
 
@@ -108,10 +142,15 @@ class CameraController:
             if self.streaming and not was:
                 self._stream_since = time.time()
         elif prop.name == CCD1 and prop.kind == "blob":
-            blob = prop.value(CCD1)
+            elem = prop.get(CCD1)
+            blob = elem.value if elem else None
+            logger.debug("CCD1 blob recibido: size=%d format=%s",
+                         len(blob) if blob else 0,
+                         (elem.attrs or {}).get("format", "") if elem else "")
             if blob:
                 self.latest_frame = blob
                 self.last_frame_time = time.time()
+                self._watchdog_restarts = 0
                 self.last_frame_format = (prop.get(CCD1).attrs or {}).get("format", "")
                 with self._frame_cond:
                     self._frame_cond.notify_all()
@@ -149,17 +188,23 @@ class CameraController:
             self.connected = True
             self._start_watchdog()
             logger.info("Cámara ya conectada: %s", self.device)
-            return
-        self.indi.set_switch(self.device, CONNECTION, CONNECT_ELEM)
-        prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout)
-        if prop is None:
-            self.last_error = "No se pudo conectar la cámara"
-            raise CameraError(self.last_error)
-        self.connected = True
-        self._raise_fps_limit()
-        self._re_enable_blobs()
-        self._start_watchdog()
-        logger.info("Cámara conectada: %s", self.device)
+        else:
+            self.indi.set_switch(self.device, CONNECTION, CONNECT_ELEM)
+            prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout)
+            if prop is None:
+                self.last_error = "No se pudo conectar la cámara"
+                raise CameraError(self.last_error)
+            self.connected = True
+            self._raise_fps_limit()
+            self._re_enable_blobs()
+            self._start_watchdog()
+            logger.info("Cámara conectada: %s", self.device)
+        # Auto-iniciar streaming al conectar
+        if not self.streaming:
+            try:
+                self.start_stream(timeout=timeout or 10)
+            except CameraError as exc:
+                logger.warning("No se pudo auto-iniciar stream: %s", exc)
 
     def disconnect(self):
         if self.streaming:
@@ -210,6 +255,7 @@ class CameraController:
     def _watchdog_loop(self):
         while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL):
             if not self._stream_requested or not self.connected:
+                self._watchdog_restarts = 0
                 continue
             now = time.time()
             if self.last_frame_time:
@@ -218,9 +264,18 @@ class CameraController:
                 # aún no llegó ningún frame: dar margen al arranque
                 stale = now - self._stream_since > 8.0
             if stale:
+                if self._watchdog_restarts >= _WATCHDOG_MAX_RESTARTS:
+                    if self._watchdog_restarts == _WATCHDOG_MAX_RESTARTS:
+                        logger.error(
+                            "Stream sin frames tras %d reinicios; desactivando watchdog",
+                            _WATCHDOG_MAX_RESTARTS)
+                        self._watchdog_restarts += 1
+                    continue
                 logger.warning(
-                    "Stream sin frames; reiniciando (streaming=%s, último frame %.1fs)",
+                    "Stream sin frames; reiniciando (%d/%d) (streaming=%s, último frame %.1fs)",
+                    self._watchdog_restarts + 1, _WATCHDOG_MAX_RESTARTS,
                     self.streaming, now - self.last_frame_time if self.last_frame_time else None)
+                self._watchdog_restarts += 1
                 try:
                     self.restart_stream()
                 except Exception:
@@ -238,8 +293,16 @@ class CameraController:
             self.restart_stream()
 
     def restart_stream(self):
-        self.stop_stream()
-        time.sleep(1.0)
+        st = self.indi.get_property(self.device, STREAMING)
+        if st is not None and st.state == STATE_ALERT:
+            logger.warning("Driver en estado Alert; reconectando dispositivo")
+            self.stop_stream()
+            self.disconnect()
+            time.sleep(2.0)
+            self.connect()
+        else:
+            self.stop_stream()
+            time.sleep(1.0)
         self._re_enable_blobs()
         self.start_stream()
 
@@ -291,11 +354,11 @@ class CameraController:
                 time.sleep(0.1)
             if enc is None or not enc.switch("MJPEG"):
                 logger.warning("El driver no aplicó MJPEG en %s", STREAM_ENCODER)
-        # exposición por frame del streaming
-        exp = self._streaming_exposure()
-        if exp is None or exp <= 0:
-            self.indi.set_number(self.device, STREAM_EXPOSURE_PROP,
-                                 {STREAM_EXPOSURE_ELEM: config.STREAM_EXPOSURE})
+        # exposición por frame del streaming — siempre forzar el valor
+        # configurado, no depender del valor actual del driver (que puede
+        # ser un default alto como 60s en V4L2 CCD)
+        self.indi.set_number(self.device, STREAM_EXPOSURE_PROP,
+                             {STREAM_EXPOSURE_ELEM: config.STREAM_EXPOSURE})
         if not st.switch(STREAM_ON_ELEM):
             self.indi.set_switch(self.device, STREAMING, STREAM_ON_ELEM)
             # mientras transmite, el driver mantiene STREAMING en Busy (nunca
@@ -310,6 +373,8 @@ class CameraController:
         if not self.streaming:
             self.last_error = "El streaming no arrancó"
             raise CameraError(self.last_error)
+        self._stream_since = time.time()
+        self._re_enable_blobs()
         logger.info("Streaming iniciado en %s", self.device)
 
     def stop_stream(self):
@@ -328,7 +393,13 @@ class CameraController:
         pausa a la máxima velocidad.
         """
         with self._frame_cond:
-            self._frame_cond.wait(timeout)
+            deadline = time.monotonic() + timeout
+            last = self.last_frame_time
+            while self.last_frame_time == last:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return self.latest_frame
+                self._frame_cond.wait(remaining)
             return self.latest_frame
 
     # ------------------------------------------------------- ajustes
@@ -401,6 +472,7 @@ class CameraController:
             raise CameraError("CCD_FRAME no tiene WIDTH/HEIGHT")
         self.indi.set_number(self.device, CCD_FRAME, values)
 
+
     def set_property(self, prop_name, values):
         """Passthrough genérico: cambia cualquier propiedad del dispositivo."""
         prop = self.indi.get_property(self.device, prop_name)
@@ -418,29 +490,79 @@ class CameraController:
         else:
             raise CameraError("Tipo de propiedad no soportado: %s" % prop.kind)
 
+    def set_property_value(self, name, value):
+        """Router genérico: nombre de ajuste → setter INDI correspondiente."""
+        _MAP = {
+            "exposure":        lambda v: self.set_exposure(v),
+            "stream_exposure": lambda v: self.set_stream_exposure(v),
+            "gain":            lambda v: self.set_gain(v),
+            "offset":          lambda v: self.set_offset(v),
+            "temperature":     lambda v: self.set_temperature(v),
+            "binning":         lambda v: self.set_binning(v),
+            "frame_type":      lambda v: self.set_frame_type(v),
+            "resolution":      lambda v: self.set_resolution(int(v["width"]), int(v["height"])),
+            "resolution_width":  lambda v: self.set_resolution(
+                int(v), int(self.indi.get_property(self.device, CCD_FRAME).value("HEIGHT"))),
+            "resolution_height": lambda v: self.set_resolution(
+                int(self.indi.get_property(self.device, CCD_FRAME).value("WIDTH")), int(v)),
+        }
+        setter = _MAP.get(name)
+        if setter is None:
+            raise CameraError("Ajuste desconocido: %s" % name)
+        setter(value)
+
     def settings(self):
-        """Estado de los ajustes principales para la interfaz."""
-        out = {"resolution": None, "binning": None, "frame_type": None}
-        frame = self.indi.get_property(self.device, CCD_FRAME)
-        if frame is not None and "WIDTH" in frame.elements:
-            out["resolution"] = {
-                "width": frame.value("WIDTH"),
-                "height": frame.value("HEIGHT"),
-            }
-        binning = self.indi.get_property(self.device, CCD_BINNING)
-        if binning is not None and binning.elements:
-            vals = [e.value for e in binning.elements.values()]
-            out["binning"] = max(vals) if vals else None
-        ftype = self.indi.get_property(self.device, CCD_FRAME_TYPE)
-        if ftype is not None:
-            out["frame_type"] = [n for n, e in ftype.elements.items() if e.value == "On"]
-        for key, (prop_name, elem_name) in NUMERIC_SETTINGS.items():
+        """Estado de los ajustes principales para la interfaz.
+
+        Cada ajuste numérico incluye value/min/max/step (rango INDI) para que
+        la UI construya los controles dinámicamente sin hardcodear rangos.
+        """
+        out = {"properties": {}}
+
+        def _num(prop_name, elem_name=None, readonly=False):
+            """Serializa una propiedad numérica con value/min/max/step/label."""
             prop = self.indi.get_property(self.device, prop_name)
-            if prop is not None:
-                elem = _elem_name(prop, elem_name)
-                if elem is not None:
-                    out[key] = prop.value(elem)
-        out["stream_exposure"] = self._streaming_exposure()
+            if prop is None:
+                return None
+            ename = elem_name or (next(iter(prop.elements)) if prop.elements else None)
+            if ename is None:
+                return None
+            elem = prop.elements.get(ename)
+            if elem is None:
+                return None
+            a = elem.attrs
+            r = {
+                "value": elem.value,
+                "min": float(a.get("min", 0)),
+                "max": float(a.get("max", 0)),
+                "step": float(a.get("step", 0)),
+                "label": elem.label or ename,
+            }
+            if readonly:
+                r["readonly"] = True
+            return r
+
+        def _switch(prop_name):
+            """Serializa un switch con sus opciones y cuál está activa."""
+            prop = self.indi.get_property(self.device, prop_name)
+            if prop is None:
+                return None
+            return {
+                "value": [n for n, e in prop.elements.items() if e.value == "On"],
+                "options": {n: (e.label or n) for n, e in prop.elements.items()},
+            }
+
+        for key, (prop_name, elem_name) in NUMERIC_SETTINGS.items():
+            info = _num(prop_name, elem_name)
+            if info is not None:
+                out["properties"][key] = info
+
+        out["properties"]["stream_exposure"] = _num(
+            STREAM_EXPOSURE_PROP, STREAM_EXPOSURE_ELEM)
+        out["properties"]["resolution_width"] = _num(CCD_FRAME, "WIDTH")
+        out["properties"]["resolution_height"] = _num(CCD_FRAME, "HEIGHT")
+        out["properties"]["binning"] = _num(CCD_BINNING)
+        out["properties"]["frame_type"] = _switch(CCD_FRAME_TYPE)
         return out
 
     # ------------------------------------------------------- snapshot

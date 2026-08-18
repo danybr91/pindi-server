@@ -1,0 +1,330 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Pi-Telescope",
+    "description": "API de control de cámara CCD y telescopio a través de INDI.",
+    "version": "1.0.0"
+  },
+  "servers": [{"url": "/"}],
+  "paths": {
+    "/api/status": {
+      "get": {
+        "summary": "Estado global",
+        "tags": ["General"],
+        "responses": {"200": {"description": "Estado de INDI, cámara, telescopio y grabación"}}
+      }
+    },
+    "/api/devices": {
+      "get": {
+        "summary": "Dispositivos y propiedades INDI",
+        "tags": ["General"],
+        "responses": {"200": {"description": "Lista de dispositivos con sus propiedades"}}
+      }
+    },
+    "/api/devices/available": {
+      "get": {
+        "summary": "Dispositivos clasificados por tipo",
+        "tags": ["General"],
+        "responses": {"200": {"description": "Cámaras, telescopios y otros, con el activo de cada tipo"}}
+      }
+    },
+    "/api/device/{device}/{propname}": {
+      "get": {
+        "summary": "Leer propiedad INDI",
+        "tags": ["General"],
+        "parameters": [
+          {"name": "device", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "propname", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Propiedad"}, "404": {"description": "No encontrada"}}
+      },
+      "post": {
+        "summary": "Enviar propiedad INDI",
+        "tags": ["General"],
+        "parameters": [
+          {"name": "device", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "propname", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "properties": {"values": {"type": "object"}}}}}
+        },
+        "responses": {"200": {"description": "Enviado"}, "404": {"description": "No encontrada"}}
+      }
+    },
+    "/api/logs": {
+      "get": {
+        "summary": "Últimas líneas de log",
+        "tags": ["General"],
+        "parameters": [
+          {"name": "level", "in": "query", "schema": {"type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR"]}}
+        ],
+        "responses": {"200": {"description": "Log"}}
+      }
+    },
+    "/api/camera/status": {
+      "get": {
+        "summary": "Estado de la cámara",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Estado y ajustes actuales"}}
+      }
+    },
+    "/api/camera/connect": {
+      "post": {
+        "summary": "Conectar cámara",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Conectada"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/camera/disconnect": {
+      "post": {
+        "summary": "Desconectar cámara",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Desconectada"}}
+      }
+    },
+    "/api/camera/device": {
+      "post": {
+        "summary": "Cambiar dispositivo de cámara activo",
+        "tags": ["Cámara"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["device"],
+            "properties": {"device": {"type": "string", "description": "Nombre del dispositivo INDI"}}
+          }}}
+        },
+        "responses": {"200": {"description": "Dispositivo cambiado"}, "404": {"description": "No encontrado"}}
+      }
+    },
+    "/api/camera/stream/start": {
+      "post": {
+        "summary": "Iniciar streaming MJPEG",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Streaming activo"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/camera/stream/stop": {
+      "post": {
+        "summary": "Detener streaming",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Detenido"}}
+      }
+    },
+    "/api/camera/settings": {
+      "post": {
+        "summary": "Cambiar ajustes de cámara",
+        "tags": ["Cámara"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {
+              "exposure": {"type": "number", "description": "Exposición de captura (s)"},
+              "stream_exposure": {"type": "number", "description": "Exposición por frame del streaming (s)"},
+              "gain": {"type": "number"},
+              "offset": {"type": "number"},
+              "temperature": {"type": "number"},
+              "binning": {"type": "number"},
+              "frame_type": {"type": "string", "enum": ["FRAME_LIGHT", "FRAME_BIAS", "FRAME_DARK", "FRAME_FLAT"]},
+              "resolution": {"type": "object", "properties": {"width": {"type": "integer"}, "height": {"type": "integer"}}}
+            }
+          }}}
+        },
+        "responses": {"200": {"description": "Ajustes aplicados"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/camera/property": {
+      "post": {
+        "summary": "Setter genérico de propiedad de cámara",
+        "tags": ["Cámara"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["name", "value"],
+            "properties": {
+              "name": {"type": "string", "description": "Nombre del ajuste (exposure, gain, offset, stream_exposure, fps_limit, resolution, binning, frame_type, etc.)"},
+              "value": {"description": "Valor a asignar (number, string o {width, height})"}
+            }
+          }}}
+        },
+        "responses": {"200": {"description": "Propiedad actualizada"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/camera/snapshot": {
+      "post": {
+        "summary": "Captura FITS individual",
+        "tags": ["Cámara"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {"exposure": {"type": "number", "description": "Exposición (s)"}}
+          }}}
+        },
+        "responses": {"200": {"description": "Archivo guardado"}, "400": {"description": "Error"}}
+      }
+    },
+    "/stream/mjpeg": {
+      "get": {
+        "summary": "Stream MJPEG multipart",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Video en vivo"}}
+      }
+    },
+    "/api/telescope/status": {
+      "get": {
+        "summary": "Estado del telescopio",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Estado, posición, tasa, tracking"}}
+      }
+    },
+    "/api/telescope/connect": {
+      "post": {
+        "summary": "Conectar telescopio",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Conectado"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/telescope/disconnect": {
+      "post": {
+        "summary": "Desconectar telescopio",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Desconectado"}}
+      }
+    },
+    "/api/telescope/device": {
+      "post": {
+        "summary": "Cambiar dispositivo de telescopio activo",
+        "tags": ["Telescopio"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["device"],
+            "properties": {"device": {"type": "string", "description": "Nombre del dispositivo INDI"}}
+          }}}
+        },
+        "responses": {"200": {"description": "Dispositivo cambiado"}, "404": {"description": "No encontrado"}}
+      }
+    },
+    "/api/telescope/position": {
+      "get": {
+        "summary": "Posición RA/Dec actual",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Posición"}, "400": {"description": "No disponible"}}
+      }
+    },
+    "/api/telescope/move": {
+      "post": {
+        "summary": "Mover telescopio (mantener pulsado)",
+        "tags": ["Telescopio"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {"dir": {"type": "string", "enum": ["north", "south", "east", "west"]}}
+          }}}
+        },
+        "responses": {"200": {"description": "Moviendo"}}
+      }
+    },
+    "/api/telescope/stop": {
+      "post": {
+        "summary": "Parar movimiento",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Detenido"}}
+      }
+    },
+    "/api/telescope/abort": {
+      "post": {
+        "summary": "Abortar slew",
+        "tags": ["Telescopio"],
+        "responses": {"200": {"description": "Abortado"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/telescope/rate": {
+      "post": {
+        "summary": "Cambiar tasa de slew",
+        "tags": ["Telescopio"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {"rate": {"type": "string", "enum": ["GUIDE", "CENTERING", "FIND", "MAX"]}}
+          }}}
+        },
+        "responses": {"200": {"description": "Tasa aplicada"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/telescope/goto": {
+      "post": {
+        "summary": "Goto a coordenadas RA/Dec",
+        "tags": ["Telescopio"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["ra", "dec"],
+            "properties": {
+              "ra": {"type": "number", "description": "Ascensión recta en horas (0-24)"},
+              "dec": {"type": "number", "description": "Declinación en grados (-90 a 90)"}
+            }
+          }}}
+        },
+        "responses": {"200": {"description": "Goto iniciado"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/telescope/tracking": {
+      "post": {
+        "summary": "Activar/desactivar tracking",
+        "tags": ["Telescopio"],
+        "requestBody": {
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "properties": {"on": {"type": "boolean"}}
+          }}}
+        },
+        "responses": {"200": {"description": "Tracking ajustado"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/record/start": {
+      "post": {
+        "summary": "Iniciar grabación AVI",
+        "tags": ["Grabación"],
+        "responses": {"200": {"description": "Grabando"}, "400": {"description": "Error"}}
+      }
+    },
+    "/api/record/stop": {
+      "post": {
+        "summary": "Detener grabación",
+        "tags": ["Grabación"],
+        "responses": {"200": {"description": "Guardado"}, "409": {"description": "No hay grabación"}}
+      }
+    },
+    "/api/recordings": {
+      "get": {
+        "summary": "Lista de grabaciones",
+        "tags": ["Grabación"],
+        "responses": {"200": {"description": "Archivos disponibles"}}
+      }
+    },
+    "/api/recordings/{name}": {
+      "delete": {
+        "summary": "Borrar grabación",
+        "tags": ["Grabación"],
+        "parameters": [
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Borrado"}, "404": {"description": "No encontrada"}}
+      }
+    },
+    "/recordings/{name}": {
+      "get": {
+        "summary": "Descargar grabación",
+        "tags": ["Grabación"],
+        "parameters": [
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Archivo"}}
+      }
+    }
+  }
+}

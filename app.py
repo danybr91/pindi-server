@@ -9,7 +9,9 @@ from werkzeug.exceptions import HTTPException
 
 import os
 import signal
+import threading
 import time
+import logging
 
 import camera
 import config
@@ -43,12 +45,52 @@ logger.info(
 servers.start_indiserver()
 
 
+def _auto_detect_devices():
+    """Espera a que INDI tenga dispositivos y auto-detecta cámara/telescopio."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if indi.list_devices():
+            break
+        time.sleep(0.5)
+    # Esperar a que cada dispositivo reciba DRIVER_INFO (señal de carga completa)
+    deadline2 = time.monotonic() + 15
+    while time.monotonic() < deadline2:
+        devices = indi.list_devices()
+        all_ready = all(
+            "DRIVER_INFO" in indi.devices.get(d, {})
+            for d in devices
+        ) and len(devices) > 0
+        if all_ready:
+            break
+        time.sleep(0.3)
+    # Auto-detectar cámara si el dispositivo configurado no existe
+    if cam.device not in indi.list_devices():
+        detected = cam.detect_device()
+        if detected:
+            cam.set_device(detected)
+        else:
+            logger.warning("No se encontró ninguna cámara en INDI")
+    else:
+        logger.info("Cámara configurada encontrada: %s", cam.device)
+    # Auto-detectar telescopio si el dispositivo configurado no existe
+    if tel.device not in indi.list_devices():
+        detected = tel.detect_device()
+        if detected:
+            tel.set_device(detected)
+        else:
+            logger.warning("No se encontró ningún telescopio en INDI")
+    else:
+        logger.info("Telescopio configurado encontrado: %s", tel.device)
+
+
+threading.Thread(target=_auto_detect_devices, daemon=True, name="auto-detect").start()
+
+
 def _json_ok(data=None):
     return jsonify({"ok": True, **({"data": data} if data is not None else {})})
 
 
 def _json_err(msg, code=400):
-    logger.warning("API %s %s -> %s: %s", request.method, request.path, code, msg)
     return jsonify({"ok": False, "error": msg}), code
 
 
@@ -59,14 +101,12 @@ def _handle_404(e):
 
 @app.errorhandler(HTTPException)
 def _handle_http_exception(e):
-    logger.warning("HTTP %s %s -> %s: %s", request.method, request.path, e.code, e.description)
     return jsonify({"ok": False, "error": "HTTP %s: %s" % (e.code, e.description)}), e.code
 
 
 @app.errorhandler(Exception)
 def _handle_exception(e):
-    logger.error("Excepción no controlada en %s %s: %s",
-                 request.method, request.path, e, exc_info=True)
+    logger.error("Excepción no controlada: %s", e, exc_info=True)
     return jsonify({"ok": False, "error": "Error interno: %s" % type(e).__name__}), 500
 
 
@@ -143,6 +183,59 @@ def api_device_set(device, propname):
     return _json_ok(_prop_to_dict(prop))
 
 
+@app.route("/api/devices/available")
+def api_devices_available():
+    """Lista dispositivos clasificados por tipo (cámara, telescopio, otro)."""
+    _CAM_KW = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
+    _TEL_KW = {"telescope", "mount", "celestron", "eqmod", "skywatcher", "losmandy", "ioptron", "gemini"}
+    cameras = []
+    telescopes = []
+    other = []
+    for name in indi.list_devices():
+        props = indi.devices.get(name, {})
+        prop_names = set(props.keys())
+        lower = name.lower()
+        if ("CCD1" in prop_names or "CCD_EXPOSURE" in prop_names or
+                any(k in lower for k in _CAM_KW)):
+            cameras.append(name)
+        elif ("EQUATORIAL_EOD_COORD" in prop_names or "TELESCOPE_MOTION_NS" in prop_names or
+              any(k in lower for k in _TEL_KW)):
+            telescopes.append(name)
+        else:
+            other.append(name)
+    return _json_ok({
+        "cameras": cameras,
+        "telescopes": telescopes,
+        "other": other,
+        "active_camera": cam.device,
+        "active_telescope": tel.device,
+    })
+
+
+@app.route("/api/camera/device", methods=["POST"])
+def api_camera_set_device():
+    payload = request.get_json(silent=True) or {}
+    device = payload.get("device")
+    if not device:
+        return _json_err("Falta 'device'")
+    if device not in indi.list_devices():
+        return _json_err("Dispositivo no encontrado: %s" % device, 404)
+    cam.set_device(device)
+    return _json_ok({"device": cam.device})
+
+
+@app.route("/api/telescope/device", methods=["POST"])
+def api_telescope_set_device():
+    payload = request.get_json(silent=True) or {}
+    device = payload.get("device")
+    if not device:
+        return _json_err("Falta 'device'")
+    if device not in indi.list_devices():
+        return _json_err("Dispositivo no encontrado: %s" % device, 404)
+    tel.set_device(device)
+    return _json_ok({"device": tel.device})
+
+
 # ------------------------------------------------------------------ cámara
 
 @app.route("/api/camera/status")
@@ -191,6 +284,21 @@ def api_camera_settings():
     return _json_ok(cam.settings())
 
 
+@app.route("/api/camera/property", methods=["POST"])
+def api_camera_property():
+    """Generic setter: {name, value} → routes to the right camera method."""
+    payload = request.get_json(silent=True) or {}
+    name = payload.get("name")
+    value = payload.get("value")
+    if not name:
+        return _json_err("Falta 'name'")
+    try:
+        cam.set_property_value(name, value)
+    except (camera.CameraError, KeyError, TypeError, ValueError) as exc:
+        return _json_err("Propiedad %s inválida: %s" % (name, exc))
+    return _json_ok(cam.settings())
+
+
 @app.route("/api/camera/stream/start", methods=["POST"])
 def api_camera_stream_start():
     try:
@@ -218,9 +326,12 @@ def api_camera_snapshot():
 
 @app.route("/stream/mjpeg")
 def stream_mjpeg():
+    """Stream MJPEG via multipart/x-mixed-replace.
+
+    The browser consumes this with fetch() + ReadableStream (not <img>),
+    which works in both Chrome and Firefox with minimal latency.
+    """
     def gen():
-        # cierra la conexión si el stream se apaga (o la cámara se desconecta)
-        # durante más de ~3 s; así el navegador no se queda con el último frame
         idle = 0.0
         while True:
             if not (cam.streaming and cam.connected):
@@ -239,6 +350,26 @@ def stream_mjpeg():
     return Response(
         gen(),
         mimetype="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
+@app.route("/stream/frame")
+def stream_frame():
+    """Returns the latest camera frame as a single JPEG.
+
+    Used by the browser for low-latency frame polling (alternative to
+    multipart streaming). Returns 204 when no frame is available.
+    """
+    frame = cam.latest_frame
+    if not frame or not cam.streaming or not cam.connected:
+        return Response(status=204)
+    return Response(
+        frame,
+        mimetype="image/jpeg",
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate",
             "Access-Control-Allow-Origin": "*",
@@ -391,6 +522,32 @@ def api_logs():
     return _json_ok({"log": tail, "file": log.LOG_FILE})
 
 
+@app.route("/api/logs/clear", methods=["POST"])
+def api_logs_clear():
+    log.clear_buffer()
+    return _json_ok({"cleared": True})
+
+
+@app.route("/api/logs", methods=["POST"])
+def api_logs_push():
+    """Registra un evento del navegador en el buffer del servidor."""
+    data = request.get_json(silent=True) or {}
+    level = (data.get("level") or "INFO").upper()
+    msg = data.get("msg") or ""
+    if msg:
+        log.get_logger("web").log(
+            getattr(__import__("logging"), level, logging.INFO), msg
+        )
+    return _json_ok({"logged": True})
+
+
+@app.route("/api/logs/raw")
+def api_logs_raw():
+    tail = log.read_tail(2000)
+    return Response(tail, mimetype="text/plain; charset=utf-8",
+                   headers={"Cache-Control": "no-store"})
+
+
 # ------------------------------------------------------------------ estado
 
 @app.route("/api/status")
@@ -411,6 +568,11 @@ def index():
     return app.send_static_file("index.html")
 
 
+@app.route("/api/docs/")
+def api_docs():
+    return app.send_static_file("docs.html")
+
+
 if __name__ == "__main__":
     # como PID 1 en el contenedor, las señales con disposición por defecto se
     # ignoran (man pid_namespaces): hay que capturar SIGTERM/SIGINT para que
@@ -421,4 +583,17 @@ if __name__ == "__main__":
 
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
-    app.run(host=config.HOST, port=config.PORT, threaded=True)
+
+    try:
+        from waitress import create_server
+        server = create_server(
+            app,
+            host=config.HOST,
+            port=config.PORT,
+            threads=4,
+        )
+        logger.info("Arrancando waitress en %s:%s", config.HOST, config.PORT)
+        server.run()
+    except ImportError:
+        logger.info("waitress no disponible; usando servidor de desarrollo Flask")
+        app.run(host=config.HOST, port=config.PORT, threaded=True)

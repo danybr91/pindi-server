@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi-Telescope — API Docs</title>
+<link rel="stylesheet" href="/static/swagger-ui.css">
+<style>
+  body { margin:0; background:#0b0e14; }
+  #swagger-ui { max-width: 1200px; margin: 0 auto; }
+  .topbar { display:none; }
+</style>
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script src="/static/swagger-ui-bundle.js"></script>
+<script>
+SwaggerUIBundle({
+  url: "/static/openapi.json",
+  dom_id: "#swagger-ui",
+  presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+  layout: "BaseLayout"
+});
+</script>
+</body>
+</html>

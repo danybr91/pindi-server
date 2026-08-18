@@ -117,6 +117,34 @@ class TelescopeController:
         self.last_error = ""
         indi.add_property_listener(self._on_property)
 
+    def detect_device(self):
+        """Busca un dispositivo montura entre los disponibles en INDI."""
+        devices = self.indi.list_devices()
+        logger.debug("Telescopio detectando entre: %s", devices)
+        for name in devices:
+            props = self.indi.devices.get(name, {})
+            prop_names = set(props.keys())
+            if "EQUATORIAL_EOD_COORD" in prop_names or "TELESCOPE_MOTION_NS" in prop_names:
+                logger.info("Telescopio auto-detectado (propiedades): %s", name)
+                return name
+        # Detectar por nombre conocido de driver de montura
+        _TEL_KEYWORDS = {"telescope", "mount", "celestron", "eqmod", "skywatcher", "losmandy", "ioptron", "gemini"}
+        for name in devices:
+            lower = name.lower()
+            if any(k in lower for k in _TEL_KEYWORDS):
+                logger.info("Telescopio auto-detectado (nombre): %s", name)
+                return name
+        return None
+
+    def set_device(self, device):
+        """Cambia el dispositivo activo."""
+        was_connected = self.connected
+        if was_connected:
+            self.disconnect()
+        self.device = device
+        self.connected = False
+        logger.info("Telescopio cambiado a: %s", device)
+
     # --------------------------------------------------------- estado
 
     def _on_property(self, device, prop):

@@ -308,8 +308,8 @@ class INDIClient:
             try:
                 data = self._sock.recv(65536)
             except socket.timeout:
-                if time.time() - self._last_activity > 15:
-                    logger.warning("INDI sin actividad durante 15s; reconectando")
+                if time.time() - self._last_activity > 60:
+                    logger.warning("INDI sin actividad durante 60s; reconectando")
                     break
                 continue
             except OSError:
@@ -317,9 +317,9 @@ class INDIClient:
             if not data:
                 break
             self._parser.feed(data)
-            if time.time() - self._last_activity > 15:
+            if time.time() - self._last_activity > 60:
                 # llegan datos pero el parser no emite mensajes: atascado
-                logger.warning("INDI sin mensajes procesados durante 15s; reconectando")
+                logger.warning("INDI sin mensajes procesados durante 60s; reconectando")
                 break
 
     def _disconnect(self):
@@ -467,7 +467,11 @@ class INDIClient:
             return sorted(self.devices)
 
     def wait_property(self, device, name, state=None, timeout=None):
-        """Espera hasta que la propiedad exista (y opcionalmente tenga un estado)."""
+        """Espera hasta que la propiedad exista (y opcionalmente tenga un estado).
+
+        Devuelve la propiedad si coincide con el estado pedido, o None si
+        expira el timeout sin llegar al estado deseado.
+        """
         deadline = time.monotonic() + (timeout if timeout is not None
                                        else config.INDI_CONNECT_TIMEOUT)
         with self._cond:
@@ -477,7 +481,7 @@ class INDIClient:
                     return prop
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return prop
+                    return None if state else prop
                 self._cond.wait(remaining)
 
     # ------------------------------------------------------------ envío
@@ -497,7 +501,7 @@ class INDIClient:
         self._send_raw(b'<getProperties version="1.7"/>')
 
     def enable_blob(self, device="*", name="*", mode="Also"):
-        logger.debug("INDI → enableBLOB: device=%s name=%s mode=%s", device, name, mode)
+        logger.info("INDI → enableBLOB: device=%s name=%s mode=%s", device, name, mode)
         self._send_raw(
             ('<enableBLOB device=%s name=%s>%s</enableBLOB>'
              % (quoteattr(device), quoteattr(name), escape(mode))).encode())
