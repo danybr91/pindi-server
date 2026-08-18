@@ -16,7 +16,6 @@ import logging
 import camera
 import config
 import log
-import servers
 from indi import INDIClient
 from recording import RecordingManager
 from telescope import TelescopeController, TelescopeError
@@ -35,14 +34,10 @@ tel = TelescopeController(indi)
 rec = RecordingManager(cam)
 
 logger.info(
-    "Arrancando Pi-Telescope | INDI=%s:%s | cámara='%s' | telescopio='%s' | "
-    "drivers=%s | auto_indiserver=%s",
+    "Arrancando Pi-Telescope | INDI=%s:%s | cámara='%s' | telescopio='%s'",
     config.INDI_HOST, config.INDI_PORT, config.CAMERA_DEVICE,
-    config.TELESCOPE_DEVICE, ",".join(config.INDI_DRIVERS),
-    config.AUTO_START_INDISERVER,
+    config.TELESCOPE_DEVICE,
 )
-
-servers.start_indiserver()
 
 
 def _auto_detect_devices():

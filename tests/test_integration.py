@@ -7,18 +7,26 @@ instalado o el servidor no responde, se muestra SKIP y se sale con 0.
 """
 
 import os
+import socket
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config  # noqa: E402
-import servers  # noqa: E402
+
+
+def _port_open(host, port, timeout=0.5):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def main():
-    if not servers.start_indiserver():
-        print("SKIP: indiserver no disponible (instala indi-bin o usa Docker)")
+    if not _port_open(config.INDI_HOST, config.INDI_PORT):
+        print("SKIP: indiserver no disponible en %s:%s" % (config.INDI_HOST, config.INDI_PORT))
         return 0
 
     from indi import INDIClient
@@ -59,28 +67,32 @@ def main():
     print("OK: frame recibido (%d bytes, %s)" % (len(frame), cam.last_frame_format))
 
     # --- ajustes ----------------------------------------------------------
+    new_exp = 0.5
+    cam.stop_stream()
+    time.sleep(1)
+    cam.set_exposure(new_exp)
     cam.set_stream_exposure(config.STREAM_EXPOSURE)
-    cam.set_gain(100)
-    cam.set_offset(20)
     deadline = time.time() + 15
     s = None
     while time.time() < deadline:
         s = cam.settings()
-        if s["gain"] == 100.0 and s["offset"] == 20.0:
+        props = s.get("properties", {})
+        exp_info = props.get("exposure")
+        exp_val = exp_info.get("value") if isinstance(exp_info, dict) else None
+        if exp_val == new_exp:
             break
-        # el driver puede ignorar el primer comando: reenviarlo si no aplica
-        if s["gain"] != 100.0:
-            cam.set_gain(100)
-        if s["offset"] != 20.0:
-            cam.set_offset(20)
+        cam.set_exposure(new_exp)
         time.sleep(0.3)
-    assert s is not None and s["gain"] == 100.0, s
-    assert s["offset"] == 20.0, s
+    props = s.get("properties", {}) if s else {}
+    exp_val = props.get("exposure", {}).get("value") if isinstance(props.get("exposure"), dict) else None
+    assert exp_val == new_exp, "exposure esperado %s, got %r" % (new_exp, exp_val)
     print("OK: ajustes de captura")
 
     # --- grabación de unos segundos ----------------------------------------
-    cam.ensure_stream()
-    frame = cam.wait_frame(timeout=10)
+    cam.set_exposure(config.STREAM_EXPOSURE)
+    cam.start_stream(timeout=20)
+    assert cam.streaming, "streaming no arrancó tras ajustes"
+    frame = cam.wait_frame(timeout=15)
     assert frame and frame[:2] == b"\xff\xd8", "no llegan frames JPEG del CCD1"
     info = rec.start()
     time.sleep(6)

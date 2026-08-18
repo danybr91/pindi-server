@@ -53,6 +53,9 @@
   .log-btn { position:relative; font-size:13px; padding:4px 10px; background:transparent;
              border:1px solid var(--line); color:var(--dim); border-radius:6px; cursor:pointer; }
   .log-btn:hover { border-color:var(--accent); color:var(--accent); }
+  .log-scroll-on { background:rgba(80,220,120,.15); color:#50dc78; border-color:#50dc78; }
+  .log-scroll-off { background:transparent; color:var(--dim); border-color:var(--line); }
+  .log-scroll-off:hover { border-color:var(--accent); color:var(--accent); }
   .log-badge { position:absolute; top:-6px; right:-8px; min-width:16px; height:16px;
                background:var(--bad); color:#fff; border-radius:8px; font-size:10px;
                display:flex; align-items:center; justify-content:center; padding:0 4px;
@@ -198,7 +201,7 @@
   <div class="log-popup">
     <div class="log-popup-head">
       <h2>Log</h2>
-      <button id="logScrollBtn" title="Volver al final" style="display:none">&#8595;</button>
+      <button id="logScrollBtn" title="Auto-scroll: activo" class="log-btn log-scroll-on">&#8595; Auto</button>
       <button id="logClear" title="Limpiar log">Limpiar</button>
       <button id="logFullscreen" title="Abrir log completo en nueva pestaña">Pantalla completa</button>
       <button id="logClose" title="Cerrar">&times;</button>
@@ -268,7 +271,7 @@ function _appendLogLine(line) {
   span.textContent = line;
   _logPre.appendChild(span);
   _logPre.appendChild(document.createTextNode("\n"));
-  if (_logAutoScroll) _logPre.scrollTop = _logPre.scrollHeight;
+  if (_logAutoScroll) _logBody.scrollTop = _logBody.scrollHeight;
 }
 
 function _clearLog() {
@@ -279,19 +282,26 @@ function _clearLog() {
   fetch("/api/logs/clear", { method: "POST" }).catch(() => {});
 }
 
+function _updateScrollBtn() {
+  _logScrollBtn.className = _logAutoScroll ? "log-scroll-on" : "log-scroll-off";
+  _logScrollBtn.title = _logAutoScroll ? "Auto-scroll: activo (click para desactivar)" : "Auto-scroll: inactivo (click para activar)";
+}
+
 _logBody.addEventListener("scroll", () => {
   const atBottom = _logBody.scrollHeight - _logBody.scrollTop - _logBody.clientHeight < 40;
-  _logAutoScroll = atBottom;
-  _logScrollBtn.style.display = atBottom ? "none" : "";
+  if (!atBottom && _logAutoScroll) {
+    _logAutoScroll = false;
+    _updateScrollBtn();
+  }
 });
 
 _logScrollBtn.addEventListener("click", () => {
-  _logPre.scrollTop = _logPre.scrollHeight;
-  _logAutoScroll = true;
-  _logScrollBtn.style.display = "none";
+  _logAutoScroll = !_logAutoScroll;
+  if (_logAutoScroll) _logBody.scrollTop = _logBody.scrollHeight;
+  _updateScrollBtn();
 });
 
-$("logBtn").onclick = () => { _logOverlay.classList.add("open"); _logUnseenCount = 0; _logBadge.textContent = ""; };
+$("logBtn").onclick = () => { _logOverlay.classList.add("open"); _logUnseenCount = 0; _logBadge.textContent = ""; _updateScrollBtn(); };
 $("logClose").onclick = () => _logOverlay.classList.remove("open");
 _logOverlay.onclick = e => { if (e.target === _logOverlay) _logOverlay.classList.remove("open"); };
 $("logClear").onclick = _clearLog;

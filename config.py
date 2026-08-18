@@ -25,22 +25,6 @@ PORT = int(_env("PISERVER_PORT", default="8080"))
 
 INDI_HOST = _env("INDI_HOST", "PISERVER_INDI_HOST", default="127.0.0.1")
 INDI_PORT = int(_env("INDI_PORT", "PISERVER_INDI_PORT", default="7624"))
-INDI_BIN = _env("PISERVER_INDI_BIN", default="indiserver")
-
-# Drivers que se cargan si la app arranca su propio indiserver (host local).
-# Separados por comas. P. ej. para añadir el domo:
-#   indi_simulator_ccd,indi_simulator_telescope,indi_simulator_dome
-INDI_DRIVERS = [
-    d.strip()
-    for d in _env("PISERVER_INDI_DRIVERS",
-                  default="indi_simulator_ccd,indi_simulator_telescope").split(",")
-    if d.strip()
-]
-
-# La app arranca indiserver solo si el host es local y no hay ninguno escuchando.
-_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
-_auto_env = os.environ.get("PISERVER_AUTO_START_INDISERVER")
-AUTO_START_INDISERVER = (_auto_env == "1") if _auto_env is not None else (INDI_HOST in _LOCAL_HOSTS)
 
 # Tiempos de conexión / reconexión con el servidor INDI (segundos).
 INDI_CONNECT_TIMEOUT = float(_env("PISERVER_INDI_CONNECT_TIMEOUT", default="5.0"))

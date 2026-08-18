@@ -8,8 +8,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-os.environ["PISERVER_AUTO_START_INDISERVER"] = "0"
-
 
 def main():
     import app
