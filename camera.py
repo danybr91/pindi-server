@@ -1,15 +1,75 @@
-"""Control de la cámara a través de INDI (sin V4L2, ffmpeg ni MediaMTX).
+"""Control de la cámara CCD a través de INDI.
 
-El video en vivo llega como BLOB de la propiedad CCD1 (formato ".stream_jpg")
-por la conexión INDI. Para activarlo:
+Una cámara CCD (Charge-Coupled Device) es un sensor de imagen usado en
+astronomía para capturar fotos del cielo. Este módulo controla la cámara
+exclusivamente a través del protocolo INDI, sin acceder directamente al
+hardware (sin V4L2, ffmpeg ni MediaMTX).
 
-  1. Conectar el dispositivo:   CONNECTION -> CONNECT
-  2. Encoder MJPEG:             CCD_STREAM_ENCODER -> MJPEG
-  3. Exposición por frame:      STREAMING_EXPOSURE / límite de fps en LIMITS
-  4. Arrancar el streaming:     CCD_VIDEO_STREAM -> STREAM_ON
+**Flujo de video en vivo (streaming):**
 
-Las capturas individuales (snapshot) usan CCD_EXPOSURE y entregan el BLOB en
-formato "fits".
+El video en vivo llega como BLOBs (datos binarios) de la propiedad ``CCD1``
+con formato ``.stream_jpg``. Cada BLOB es un frame JPEG comprimido por el
+driver de la cámara. Para activar el streaming:
+
+1. Conectar: ``CONNECTION`` > ``CONNECT``
+2. Configurar encoder MJPEG: ``CCD_STREAM_ENCODER`` > ``MJPEG``
+3. Ajustar exposición por frame: ``STREAMING_EXPOSURE``
+4. Iniciar streaming: ``CCD_VIDEO_STREAM`` > ``STREAM_ON``
+
+**Capturas individuales (snapshots):**
+
+Las capturas usan ``CCD_EXPOSURE`` y entregan el BLOB en formato FITS
+(Flexible Image Transport System), el estándar en astronomía. El FITS
+contiene metadatos del telescopio (coordenadas, fecha, etc.).
+
+**Watchdog de streaming:**
+
+Un hilo monitoriza si el stream entrega frames. Si no llega ningún frame
+en 5 segundos, reinicia automáticamente el streaming (máximo 5 veces).
+Esto previene problemas comunes con drivers que se "congelan".
+
+**Propiedades INDI de cámara (estándar):**
+
+- ``CONNECTION``: conectar/desconectar la cámara.
+- ``CCD_EXPOSURE``: exposición para capturas individuales.
+- ``CCD_VIDEO_STREAM``: iniciar/detener streaming.
+- ``CCD_STREAM_ENCODER``: formato del stream (MJPEG, RAW, etc.).
+- ``STREAMING_EXPOSURE``: exposición por frame del streaming.
+- ``LIMITS``: límites de FPS del preview.
+- ``CCD1``: BLOB con la imagen (frame JPEG o FITS).
+- ``CCD_GAIN``: ganancia del sensor.
+- ``CCD_OFFSET``: offset del sensor.
+- ``CCD_BINNING``: agrupación de píxeles.
+- ``CCD_FRAME``: región de interés (WIDTH/HEIGHT).
+- ``CCD_FRAME_TYPE``: tipo de frame (LIGHT, DARK, FLAT, BIAS).
+- ``CCD_TEMPERATURE``: temperatura del sensor.
+
+Examples
+--------
+Uso básico del controlador::
+
+    from indi import INDIClient
+    from camera import CameraController
+
+    client = INDIClient().start()
+    cam = CameraController(client, device="CCD Simulator")
+
+    # Conectar e iniciar streaming
+    cam.connect()
+    # El streaming se inicia automáticamente al conectar
+
+    # Obtener un frame
+    frame = cam.wait_frame(timeout=5.0)
+    if frame:
+        with open("frame.jpg", "wb") as f:
+            f.write(frame)
+
+    # Captura individual (FITS)
+    path = cam.snapshot(exposure=2.0)
+    print(f"Guardado en: {path}")
+
+    cam.disconnect()
+    client.stop()
 """
 
 import os
@@ -23,51 +83,130 @@ from log import get_logger
 logger = get_logger("camera")
 
 CONNECTION = "CONNECTION"
+"""str: Nombre de la propiedad INDI de conexión de la cámara."""
+
 CONNECT_ELEM = "CONNECT"
+"""str: Elemento para conectar la cámara (switch)."""
+
 DISCONNECT_ELEM = "DISCONNECT"
+"""str: Elemento para desconectar la cámara (switch)."""
 
 CCD_EXPOSURE = "CCD_EXPOSURE"
+"""str: Propiedad de exposición para capturas individuales."""
+
 CCD_EXPOSURE_ELEM = "CCD_EXPOSURE_VALUE"
+"""str: Elemento que contiene el valor de exposición (segundos)."""
 
 STREAMING = "CCD_VIDEO_STREAM"
+"""str: Propiedad para iniciar/detener el streaming de video."""
+
 STREAM_ON_ELEM = "STREAM_ON"
+"""str: Elemento para activar el streaming."""
+
 STREAM_OFF_ELEM = "STREAM_OFF"
+"""str: Elemento para desactivar el streaming."""
+
 STREAM_ENCODER = "CCD_STREAM_ENCODER"
+"""str: Propiedad del codificador de video (MJPEG, RAW, etc.)."""
+
 STREAM_EXPOSURE_PROP = "STREAMING_EXPOSURE"
+"""str: Propiedad de exposición por frame del streaming."""
+
 STREAM_EXPOSURE_ELEM = "STREAMING_EXPOSURE_VALUE"
+"""str: Elemento que contiene la exposición del streaming."""
+
 FPS_LIMIT_PROP = "LIMITS"
+"""str: Propiedad de límites de FPS del preview."""
+
 FPS_LIMIT_ELEM = "LIMITS_PREVIEW_FPS"
+"""str: Elemento que contiene el límite de FPS."""
 
 CCD_GAIN = "CCD_GAIN"
+"""str: Propiedad de ganancia del sensor."""
+
 CCD_OFFSET = "CCD_OFFSET"
+"""str: Propiedad de offset del sensor."""
+
 CCD_BINNING = "CCD_BINNING"
+"""str: Propiedad de binning (agrupación de píxeles)."""
+
 CCD_FRAME = "CCD_FRAME"
+"""str: Propiedad de región de interés (WIDTH/HEIGHT)."""
+
 CCD_FRAME_TYPE = "CCD_FRAME_TYPE"
+"""str: Propiedad de tipo de frame (LIGHT, DARK, FLAT, BIAS)."""
+
 CCD_TEMPERATURE = "CCD_TEMPERATURE"
+"""str: Propiedad de temperatura del sensor."""
+
 CCD_TEMPERATURE_ELEM = "CCD_TEMPERATURE_VALUE"
+"""str: Elemento que contiene la temperatura."""
+
 CCD1 = "CCD1"
+"""str: Propiedad BLOB que contiene la imagen (frame o FITS)."""
 
-# Si el stream no entrega frames en este tiempo (segundos) se reinicia solo.
 STREAM_STALL_TIMEOUT = 5.0
-_WATCHDOG_INTERVAL = 2.0
-_WATCHDOG_MAX_RESTARTS = 5
+"""float: Segundos sin frames antes de reiniciar el stream automáticamente."""
 
-# Ajustes de la interfaz -> (propiedad INDI, elemento preferido). El nombre de
-# elemento depende del driver (p. ej. el simulador usa "GAIN"/"OFFSET" en vez
-# de "CCD_GAIN_VALUE"/"CCD_OFFSET_VALUE"); si el elemento preferido no existe se
-# usa el primero de la propiedad.
+_WATCHDOG_INTERVAL = 2.0
+"""float: Intervalo del watchdog en segundos."""
+
+_WATCHDOG_MAX_RESTARTS = 5
+"""int: Máximo de reinicios automáticos del watchdog."""
+
 NUMERIC_SETTINGS = {
     "exposure": (CCD_EXPOSURE, CCD_EXPOSURE_ELEM),
     "gain": (CCD_GAIN, "CCD_GAIN_VALUE"),
     "offset": (CCD_OFFSET, "CCD_OFFSET_VALUE"),
     "temperature": (CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM),
 }
+"""dict: Mapeo de nombres de ajuste a (propiedad INDI, elemento preferido).
+
+El nombre de elemento puede variar según el driver. Por ejemplo, el
+simulador usa "GAIN" pero otros drivers usan "CCD_GAIN_VALUE". Si el
+elemento preferido no existe, se usa el primero de la propiedad.
+"""
 
 FRAME_TYPE_NAMES = ("FRAME_LIGHT", "FRAME_BIAS", "FRAME_DARK", "FRAME_FLAT")
+"""tuple: Nombres estándar de tipos de frame.
+
+- FRAME_LIGHT: imagen normal del cielo.
+- FRAME_BIAS: imagen con exposición cero (ruido electrónico).
+- FRAME_DARK: imagen con cubierta (ruido térmico).
+- FRAME_FLAT: imagen de campo plano (calibración óptica).
+"""
 
 
 def _elem_name(prop, preferred):
-    """Elemento a usar: el preferido si existe, si no el primero."""
+    """Resuelve el nombre del elemento a usar en una propiedad.
+
+    Los drivers nombran los elementos de formas distintas. Este helper
+    intenta el elemento preferido primero; si no existe, usa el primero
+    disponible.
+
+    Parameters
+    ----------
+    prop : Property
+        Propiedad INDI a consultar.
+    preferred : str
+        Nombre del elemento preferido (ej: "CCD_GAIN_VALUE").
+
+    Returns
+    -------
+    str or None
+        Nombre del elemento a usar, o None si la propiedad no tiene
+        elementos.
+
+    Examples
+    --------
+    >>> from indi import Property, Element
+    >>> prop = Property("dev", "GAIN", "number")
+    >>> prop.elements["GAIN"] = Element("GAIN", 100.0)
+    >>> _elem_name(prop, "CCD_GAIN_VALUE")  # no existe el preferido
+    'GAIN'
+    >>> _elem_name(prop, "GAIN")  # existe el preferido
+    'GAIN'
+    """
     if preferred in prop.elements:
         return preferred
     if prop.elements:
@@ -76,10 +215,66 @@ def _elem_name(prop, preferred):
 
 
 class CameraError(Exception):
-    pass
+    """Error específico de la cámara.
+
+    Se lanza cuando:
+    - La cámara no está disponible en INDI.
+    - No se pudo conectar/desconectar.
+    - El streaming no arrancó.
+    - No se recibió imagen tras una exposición.
+    - Se intenta un ajuste no soportado.
+
+    Examples
+    --------
+    >>> raise CameraError("La cámara no expone CCD_EXPOSURE")
+    Traceback (most recent call last):
+        ...
+    camera.CameraError: La cámara no expone CCD_EXPOSURE
+    """
 
 
 class CameraController:
+    """Controlador de cámara CCD a través de INDI.
+
+    Gestiona la conexión, streaming de video, capturas, ajustes y el
+    watchdog de recuperación automática del stream.
+
+    Parameters
+    ----------
+    indi : INDIClient
+        Cliente INDI conectado. El controlador registra un listener
+        de propiedades para recibir frames y cambios de estado.
+    device : str, optional
+        Nombre del dispositivo de cámara en INDI. Por defecto
+        ``config.CAMERA_DEVICE``.
+
+    Attributes
+    ----------
+    device : str
+        Nombre del dispositivo actual.
+    latest_frame : bytes or None
+        Último frame JPEG recibido del streaming.
+    last_frame_time : float
+        Timestamp del último frame recibido (time.time()).
+    streaming : bool
+        True si el streaming está activo.
+    connected : bool
+        True si la cámara está conectada.
+    last_error : str
+        Último error de la cámara.
+    frame_listeners : list
+        Lista de callbacks ``callback(bytes)`` que se ejecutan
+        con cada nuevo frame.
+
+    Examples
+    --------
+    >>> cam = CameraController(indi, device="ZWO ASI294")
+    >>> cam.connect()
+    >>> cam.start_stream()
+    >>> frame = cam.wait_frame(timeout=5.0)
+    >>> cam.disconnect()
+    """
+
     def __init__(self, indi, device=None):
         self.indi = indi
         self.device = device or config.CAMERA_DEVICE
@@ -87,7 +282,7 @@ class CameraController:
         self.last_frame_time = 0.0
         self.last_frame_format = ""
         self._frame_cond = threading.Condition()
-        self.frame_listeners = []  # callables(bytes)
+        self.frame_listeners = []
         self.streaming = False
         self._stream_requested = False
         self.connected = False
@@ -99,7 +294,24 @@ class CameraController:
         indi.add_property_listener(self._on_property)
 
     def detect_device(self):
-        """Busca un dispositivo cámara entre los disponibles en INDI."""
+        """Busca automáticamente un dispositivo cámara en INDI.
+
+        Primero busca por propiedades estándar (CCD1, CCD_EXPOSURE),
+        luego por nombre conocido de drivers de cámara.
+
+        Returns
+        -------
+        str or None
+            Nombre del dispositivo encontrado, o None si no hay cámaras.
+
+        Examples
+        --------
+        >>> cam = CameraController(indi)
+        >>> name = cam.detect_device()
+        >>> if name:
+        ...     print(f"Cámara encontrada: {name}")
+        Cámara encontrada: CCD Simulator
+        """
         devices = self.indi.list_devices()
         logger.debug("Cámara detectando entre: %s", devices)
         for name in devices:
@@ -108,7 +320,6 @@ class CameraController:
             if "CCD1" in prop_names or "CCD_EXPOSURE" in prop_names:
                 logger.info("Cámara auto-detectada (propiedades): %s", name)
                 return name
-        # Detectar por nombre conocido de driver CCD
         _CAM_KEYWORDS = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
         for name in devices:
             lower = name.lower()
@@ -118,7 +329,22 @@ class CameraController:
         return None
 
     def set_device(self, device):
-        """Cambia el dispositivo activo."""
+        """Cambia el dispositivo de cámara activo.
+
+        Si la cámara anterior estaba conectada, la desconecta primero.
+        Resetea el estado de streaming y frames.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del nuevo dispositivo de cámara en INDI.
+
+        Examples
+        --------
+        >>> cam.set_device("ZWO ASI294")
+        >>> cam.device
+        'ZWO ASI294'
+        """
         was_connected = self.connected
         if was_connected:
             self.disconnect()
@@ -132,6 +358,13 @@ class CameraController:
     # --------------------------------------------------------- estado
 
     def _on_property(self, device, prop):
+        """Callback del listener de propiedades INDI.
+
+        Procesa cambios en las propiedades de la cámara:
+        - ``CONNECTION``: actualiza ``self.connected``.
+        - ``CCD_VIDEO_STREAM``: actualiza ``self.streaming``.
+        - ``CCD1`` (blob): almacena el frame y notifica listeners.
+        """
         if device != self.device:
             return
         if prop.name == CONNECTION:
@@ -161,6 +394,28 @@ class CameraController:
                         logger.exception("Error en listener de frames")
 
     def status(self):
+        """Devuelve el estado completo de la cámara para la interfaz.
+
+        Returns
+        -------
+        dict
+            Diccionario con:
+
+            - ``device``: nombre del dispositivo.
+            - ``connected``: bool, si está conectada.
+            - ``streaming``: bool, si el streaming está activo.
+            - ``exposure``: float o None, exposición actual (segundos).
+            - ``stream_exposure``: float o None, exposición del stream.
+            - ``fps_limit``: int o None, límite de FPS.
+            - ``frame_age``: float o None, segundos desde el último frame.
+            - ``frame_size``: int, tamaño del último frame en bytes.
+            - ``last_error``: str, último error.
+
+        Examples
+        --------
+        >>> cam.status()
+        {'device': 'CCD Simulator', 'connected': True, ...}
+        """
         prop = self.indi.get_property(self.device, CCD_EXPOSURE)
         exposure = prop.value(CCD_EXPOSURE_ELEM) if prop else None
         stream_exp = self._streaming_exposure()
@@ -180,6 +435,32 @@ class CameraController:
     # -------------------------------------------------------- conexión
 
     def connect(self, timeout=None):
+        """Conecta la cámara y arranca el streaming automáticamente.
+
+        Si la cámara ya está conectada, solo inicia el watchdog. Si no,
+        envía el comando ``CONNECT`` y espera a que el estado sea "Ok".
+        Después de conectar, sube el límite de FPS y registra los BLOBs.
+
+        Parameters
+        ----------
+        timeout : float, optional
+            Timeout de conexión en segundos. Si es None, usa el
+            timeout por defecto de INDI.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no está disponible o no se pudo conectar.
+
+        Examples
+        --------
+        >>> cam.connect()
+        >>> cam.connected
+        True
+
+        >>> # Con timeout explícito:
+        >>> cam.connect(timeout=10.0)
+        """
         logger.info("Conectando cámara: %s", self.device)
         prop = self.indi.wait_property(self.device, CONNECTION, timeout=timeout)
         if prop is None:
@@ -199,7 +480,6 @@ class CameraController:
             self._re_enable_blobs()
             self._start_watchdog()
             logger.info("Cámara conectada: %s", self.device)
-        # Auto-iniciar streaming al conectar
         if not self.streaming:
             try:
                 self.start_stream(timeout=timeout or 10)
@@ -207,6 +487,17 @@ class CameraController:
                 logger.warning("No se pudo auto-iniciar stream: %s", exc)
 
     def disconnect(self):
+        """Desconecta la cámara y detiene el streaming.
+
+        Si hay streaming activo, lo detiene primero. Envía el comando
+        ``DISCONNECT`` al driver.
+
+        Examples
+        --------
+        >>> cam.disconnect()
+        >>> cam.connected
+        False
+        """
         if self.streaming:
             self.stop_stream()
         prop = self.indi.get_property(self.device, CONNECTION)
@@ -220,23 +511,25 @@ class CameraController:
     # ------------------------------------------------------- streaming
 
     def _ensure_connected(self):
+        """Garantiza que la cámara está conectada; si no, la conecta."""
         if not self.connected:
             self.connect()
 
     def _re_enable_blobs(self):
-        """Registra BLOBs con el par exacto (device, name).
+        """Registra los BLOBs de la cámara para recibir frames de video.
 
-        Algunos drivers ignoran enableBLOB con comodines (*, *) para el envío de
-        frames, así que hay que registrarse por propiedad. Se hace aquí (después
-        de conectar) y no al recibir defBLOBVector, porque registrar el par
-        exacto antes de conectar la cámara puede impedir que el driver defina
-        las propiedades de streaming.
+        Algunos drivers ignoran ``enableBLOB(*, *)`` para el envío de
+        frames, así que hay que registrarse por el par exacto
+        ``(device, name)``. Se hace después de conectar porque registrar
+        el par antes puede impedir que el driver defina las propiedades
+        de streaming.
+
+        Registra los BLOBs conocidos de CCD (CCD1, CCD2, GUIDE_CCD1)
+        por si el ``defBLOBVector`` aún no ha llegado.
         """
         with self.indi._lock:
             props = list(self.indi.devices.get(self.device, {}).items())
         names = {name for name, prop in props if prop.kind == "blob"}
-        # nombres habituales de propiedades BLOB de CCD, por si el defBLOBVector
-        # aún no ha llegado al conectarse
         names.update({"CCD1", "CCD2", "GUIDE_CCD1"})
         for name in sorted(names):
             try:
@@ -245,6 +538,7 @@ class CameraController:
                 logger.exception("No se pudo registrar BLOB '%s'", name)
 
     def _start_watchdog(self):
+        """Inicia el hilo watchdog si no está corriendo."""
         if self._watchdog_thread and self._watchdog_thread.is_alive():
             return
         self._watchdog_stop.clear()
@@ -253,6 +547,16 @@ class CameraController:
         self._watchdog_thread.start()
 
     def _watchdog_loop(self):
+        """Loop del watchdog que monitorea el streaming.
+
+        Cada ``_WATCHDOG_INTERVAL`` segundos, verifica si el stream
+        está entregando frames. Si no llega ningún frame en
+        ``STREAM_STALL_TIMEOUT`` segundos, reinicia el stream
+        automáticamente (máximo ``_WATCHDOG_MAX_RESTARTS`` veces).
+
+        Si se alcanza el máximo de reinicios, el watchdog se desactiva
+        para no generarlogs excesivos.
+        """
         while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL):
             if not self._stream_requested or not self.connected:
                 self._watchdog_restarts = 0
@@ -261,7 +565,6 @@ class CameraController:
             if self.last_frame_time:
                 stale = now - self.last_frame_time > STREAM_STALL_TIMEOUT
             else:
-                # aún no llegó ningún frame: dar margen al arranque
                 stale = now - self._stream_since > 8.0
             if stale:
                 if self._watchdog_restarts >= _WATCHDOG_MAX_RESTARTS:
@@ -282,7 +585,17 @@ class CameraController:
                     logger.exception("No se pudo reiniciar el stream")
 
     def ensure_stream(self):
-        """Garantiza que el stream está activo y entregando frames."""
+        """Garantiza que el streaming está activo y entregando frames.
+
+        Si no está activo, lo inicia. Si está activo pero sin frames
+        recientes, lo reinicia. Este método es seguro de llamar en
+        cualquier momento.
+
+        Examples
+        --------
+        >>> cam.ensure_stream()
+        >>> # Ahora el streaming está activo y produciendo frames
+        """
         if not self.streaming:
             if not self.connected:
                 self.connect()
@@ -293,6 +606,19 @@ class CameraController:
             self.restart_stream()
 
     def restart_stream(self):
+        """Reinicia el streaming de video.
+
+        Detiene el stream, espera 1 segundo, lo re-inicia y re-registra
+        los BLOBs. Si el driver está en estado "Alert", reconecta
+        completamente la cámara primero.
+
+        Si el stream estaba activo, se detiene antes de reiniciar.
+
+        Examples
+        --------
+        >>> cam.restart_stream()
+        >>> # El streaming se ha reiniciado
+        """
         st = self.indi.get_property(self.device, STREAMING)
         if st is not None and st.state == STATE_ALERT:
             logger.warning("Driver en estado Alert; reconectando dispositivo")
@@ -307,30 +633,69 @@ class CameraController:
         self.start_stream()
 
     def _raise_fps_limit(self):
+        """Sube el límite de FPS al valor configurado."""
         prop = self.indi.get_property(self.device, FPS_LIMIT_PROP)
         if prop is not None and FPS_LIMIT_ELEM in prop.elements:
             self.indi.set_number(self.device, FPS_LIMIT_PROP, {FPS_LIMIT_ELEM: config.STREAM_FPS_LIMIT})
 
     def _streaming_exposure(self):
+        """Devuelve la exposición actual del streaming (segundos), o None."""
         prop = self.indi.get_property(self.device, STREAM_EXPOSURE_PROP)
         return prop.value(STREAM_EXPOSURE_ELEM) if prop else None
 
     def _fps_limit(self):
+        """Devuelve el límite actual de FPS, o None."""
         prop = self.indi.get_property(self.device, FPS_LIMIT_PROP)
         return prop.value(FPS_LIMIT_ELEM) if prop else None
 
     def start_stream(self, timeout=10):
+        """Inicia el streaming de video de la cámara.
+
+        Realiza los siguientes pasos:
+
+        1. Garantiza conexión.
+        2. Sube el límite de FPS.
+        3. Registra los BLOBs.
+        4. Espera la propiedad ``CCD_VIDEO_STREAM``.
+        5. Fuerza el codificador MJPEG (si está disponible).
+        6. Establece la exposición por frame del streaming.
+        7. Envía ``STREAM_ON``.
+        8. Espera confirmación.
+
+        Si el driver no definió las propiedades de streaming tras
+        conectar, recicla la conexión (desconecta y reconecta).
+
+        Parameters
+        ----------
+        timeout : float, optional
+            Timeout para cada operación en segundos. Por defecto 10.
+
+        Raises
+        ------
+        CameraError
+            Si el dispositivo no soporta streaming o si el codificador
+            MJPEG no se pudo activar.
+
+        Notes
+        -----
+        El driver mantiene ``CCD_VIDEO_STREAM`` en estado "Busy" mientras
+        transmite, así que no se espera el estado "Ok". Se espera solo
+        el eco con ``STREAM_ON`` activo.
+
+        Examples
+        --------
+        >>> cam.start_stream()
+        >>> cam.streaming
+        True
+        >>> cam.wait_frame(timeout=5.0)  # obtener un frame
+        b'\\xff\\xd8\\xff...'
+        """
         self._ensure_connected()
-        # intención: el usuario (o el watchdog) quiere el stream activo; se
-        # afirma antes de las esperas para que un fallo intermedio no apague
-        # la recuperación automática
         self._stream_requested = True
         self._raise_fps_limit()
         self._re_enable_blobs()
         st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
         if st is None:
-            # el driver no definió las propiedades de streaming: un ciclo de
-            # conexión suele arreglarlo (los simuladores redefinen al conectar)
             logger.warning("Sin %s tras conectar; reciclando conexión", STREAMING)
             self.disconnect()
             time.sleep(1.0)
@@ -339,8 +704,6 @@ class CameraController:
             st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
         if st is None:
             raise CameraError("El dispositivo no soporta streaming (sin %s)" % STREAMING)
-        # forzar el codificador MJPEG ANTES de arrancar el stream; si se arranca
-        # con el default (RAW), los frames llegan como .stream (FITS), no JPEG
         enc = self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout)
         if enc is None:
             raise CameraError("El dispositivo no soporta codificadores (sin %s)" % STREAM_ENCODER)
@@ -354,15 +717,10 @@ class CameraController:
                 time.sleep(0.1)
             if enc is None or not enc.switch("MJPEG"):
                 logger.warning("El driver no aplicó MJPEG en %s", STREAM_ENCODER)
-        # exposición por frame del streaming — siempre forzar el valor
-        # configurado, no depender del valor actual del driver (que puede
-        # ser un default alto como 60s en V4L2 CCD)
         self.indi.set_number(self.device, STREAM_EXPOSURE_PROP,
                              {STREAM_EXPOSURE_ELEM: config.STREAM_EXPOSURE})
         if not st.switch(STREAM_ON_ELEM):
             self.indi.set_switch(self.device, STREAMING, STREAM_ON_ELEM)
-            # mientras transmite, el driver mantiene STREAMING en Busy (nunca
-            # llega a Ok); esperar solo el eco con STREAM_ON activo, no el estado
             deadline = time.monotonic() + min(timeout, 5.0)
             while time.monotonic() < deadline:
                 st = self.indi.get_property(self.device, STREAMING)
@@ -378,6 +736,18 @@ class CameraController:
         logger.info("Streaming iniciado en %s", self.device)
 
     def stop_stream(self):
+        """Detiene el streaming de video.
+
+        Envía ``STREAM_OFF`` al driver y resetea los flags internos.
+        El watchdog se detendrá automáticamente al detectar que
+        ``_stream_requested`` es False.
+
+        Examples
+        --------
+        >>> cam.stop_stream()
+        >>> cam.streaming
+        False
+        """
         st = self.indi.get_property(self.device, STREAMING)
         if st is not None and st.switch(STREAM_ON_ELEM):
             self.indi.set_switch(self.device, STREAMING, STREAM_OFF_ELEM)
@@ -386,11 +756,39 @@ class CameraController:
         logger.info("Streaming detenido en %s", self.device)
 
     def wait_frame(self, timeout=10):
-        """Espera el PRÓXIMO frame nuevo y lo retorna (None si expira).
+        """Espera el PRÓXIMO frame nuevo y lo retorna.
 
-        Si simplemente se devolviera el último frame inmediatamente, un
-        consumidor (p. ej. el generador /stream/mjpeg) haría un bucle sin
-        pausa a la máxima velocidad.
+        A diferencia de leer ``latest_frame`` directamente, este método
+        espera activamente hasta que llegue un frame nuevo (no devuelve
+        el mismo frame dos veces). Esto es importante para el streaming
+        MJPEG, donde un consumidor rápido haría un bucle sin pausa
+        si simplemente leyera ``latest_frame``.
+
+        Parameters
+        ----------
+        timeout : float, optional
+            Tiempo máximo de espera en segundos. Por defecto 10.
+
+        Returns
+        -------
+        bytes or None
+            El frame JPEG como bytes, o None si no hay frames
+            disponibles. Si el timeout expira, devuelve el último
+            frame disponible (puede no ser nuevo).
+
+        Examples
+        --------
+        >>> frame = cam.wait_frame(timeout=5.0)
+        >>> if frame:
+        ...     print(f"Frame recibido: {len(frame)} bytes")
+        Frame recibido: 12345 bytes
+
+        >>> # Usado internamente por el endpoint /stream/mjpeg:
+        >>> while True:
+        ...     frame = cam.wait_frame(timeout=3)
+        ...     if frame is None:
+        ...         continue
+        ...     yield (b"--frame\\r\\n" + frame + b"\\r\\n")
         """
         with self._frame_cond:
             deadline = time.monotonic() + timeout
@@ -405,6 +803,22 @@ class CameraController:
     # ------------------------------------------------------- ajustes
 
     def set_exposure(self, value):
+        """Establece la exposición para capturas individuales.
+
+        Parameters
+        ----------
+        value : float
+            Tiempo de exposición en segundos (ej: 0.1, 1.0, 30.0).
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone la propiedad ``CCD_EXPOSURE``.
+
+        Examples
+        --------
+        >>> cam.set_exposure(2.0)  # 2 segundos de exposición
+        """
         logger.info("Cámara: exposición → %ss", value)
         prop = self.indi.get_property(self.device, CCD_EXPOSURE)
         if prop is None:
@@ -413,6 +827,22 @@ class CameraController:
         self.indi.set_number(self.device, CCD_EXPOSURE, {elem: value})
 
     def set_stream_exposure(self, value):
+        """Establece la exposición por frame del streaming.
+
+        Parameters
+        ----------
+        value : float
+            Tiempo de exposición por frame en segundos.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``STREAMING_EXPOSURE``.
+
+        Examples
+        --------
+        >>> cam.set_stream_exposure(0.05)  # 50ms por frame
+        """
         logger.info("Cámara: exposición streaming → %ss", value)
         prop = self.indi.get_property(self.device, STREAM_EXPOSURE_PROP)
         if prop is None:
@@ -421,18 +851,93 @@ class CameraController:
         self.indi.set_number(self.device, STREAM_EXPOSURE_PROP, {elem: value})
 
     def set_gain(self, value):
+        """Establece la ganancia del sensor.
+
+        La ganancia amplifica la señal del sensor. Valores altos dan
+        más sensibilidad pero más ruido. El rango varía según la cámara.
+
+        Parameters
+        ----------
+        value : float
+            Valor de ganancia.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_GAIN``.
+
+        Examples
+        --------
+        >>> cam.set_gain(100)  # ganancia media
+        """
         logger.info("Cámara: gain → %s", value)
         self._set_number(CCD_GAIN, "CCD_GAIN_VALUE", value)
 
     def set_offset(self, value):
+        """Establece el offset del sensor.
+
+        El offset ajusta el nivel base de la señal. Valores negativos
+        reducen el ruido pero pueden recortar sombras.
+
+        Parameters
+        ----------
+        value : float
+            Valor de offset.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_OFFSET``.
+
+        Examples
+        --------
+        >>> cam.set_offset(30)
+        """
         logger.info("Cámara: offset → %s", value)
         self._set_number(CCD_OFFSET, "CCD_OFFSET_VALUE", value)
 
     def set_temperature(self, value):
+        """Establece la temperatura objetivo del sensor (si tiene refrigeración).
+
+        Parameters
+        ----------
+        value : float
+            Temperatura objetivo en grados Celsius (ej: -10.0).
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_TEMPERATURE``.
+
+        Notes
+        -----
+        Solo funciona con cámaras refrigeradas. Las cámaras sin
+        refrigeración no tienen esta propiedad.
+
+        Examples
+        --------
+        >>> cam.set_temperature(-10.0)  # enfriar a -10°C
+        """
         logger.info("Cámara: temperatura → %s", value)
         self._set_number(CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM, value)
 
     def _set_number(self, prop_name, elem_name, value):
+        """Helper para establecer una propiedad numérica de la cámara.
+
+        Parameters
+        ----------
+        prop_name : str
+            Nombre de la propiedad INDI.
+        elem_name : str
+            Nombre del elemento preferido.
+        value : float
+            Valor a establecer.
+
+        Raises
+        ------
+        CameraError
+            Si la propiedad o el elemento no existen.
+        """
         prop = self.indi.get_property(self.device, prop_name)
         if prop is None:
             raise CameraError("La cámara no expone %s" % prop_name)
@@ -442,6 +947,27 @@ class CameraController:
         self.indi.set_number(self.device, prop_name, {elem: value})
 
     def set_binning(self, value):
+        """Establece el binning (agrupación de píxeles).
+
+        El binning agrupa píxeles adyacentes para aumentar la
+        sensibilidad a costa de resolución. Un binning de 2x2 agrupa
+        4 píxeles en 1, cuadruplicando la sensibilidad.
+
+        Parameters
+        ----------
+        value : float
+            Factor de binning (1, 2, 3, 4...). Se aplica a todos los
+            ejes de la propiedad ``CCD_BINNING``.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_BINNING``.
+
+        Examples
+        --------
+        >>> cam.set_binning(2)  # binning 2x2
+        """
         prop = self.indi.get_property(self.device, CCD_BINNING)
         if prop is None or not prop.elements:
             raise CameraError("La cámara no expone CCD_BINNING")
@@ -449,6 +975,28 @@ class CameraController:
         self.indi.set_number(self.device, CCD_BINNING, {n: value for n in names})
 
     def set_frame_type(self, name):
+        """Establece el tipo de frame (LIGHT, DARK, FLAT, BIAS).
+
+        Parameters
+        ----------
+        name : str
+            Tipo de frame. Se acepta con o sin prefijo "FRAME_":
+            - ``"LIGHT"`` o ``"FRAME_LIGHT"``: imagen normal del cielo.
+            - ``"DARK"`` o ``"FRAME_DARK"``: imagen con cubierta.
+            - ``"FLAT"`` o ``"FRAME_FLAT"``: imagen de campo plano.
+            - ``"BIAS"`` o ``"FRAME_BIAS"``: exposición cero.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_FRAME_TYPE`` o el tipo no es
+            válido.
+
+        Examples
+        --------
+        >>> cam.set_frame_type("LIGHT")
+        >>> cam.set_frame_type("FRAME_DARK")
+        """
         name = str(name).upper()
         prop = self.indi.get_property(self.device, CCD_FRAME_TYPE)
         if prop is None:
@@ -460,6 +1008,25 @@ class CameraController:
         self.indi.set_switch(self.device, CCD_FRAME_TYPE, match[0])
 
     def set_resolution(self, width, height):
+        """Establece la región de interés (ancho y alto en píxeles).
+
+        Parameters
+        ----------
+        width : int
+            Ancho en píxeles.
+        height : int
+            Alto en píxeles.
+
+        Raises
+        ------
+        CameraError
+            Si la cámara no expone ``CCD_FRAME`` o no tiene
+            ``WIDTH``/``HEIGHT``.
+
+        Examples
+        --------
+        >>> cam.set_resolution(1920, 1080)
+        """
         prop = self.indi.get_property(self.device, CCD_FRAME)
         if prop is None:
             raise CameraError("La cámara no expone CCD_FRAME")
@@ -472,9 +1039,26 @@ class CameraController:
             raise CameraError("CCD_FRAME no tiene WIDTH/HEIGHT")
         self.indi.set_number(self.device, CCD_FRAME, values)
 
-
     def set_property(self, prop_name, values):
-        """Passthrough genérico: cambia cualquier propiedad del dispositivo."""
+        """Passthrough genérico: cambia cualquier propiedad de la cámara.
+
+        Parameters
+        ----------
+        prop_name : str
+            Nombre de la propiedad INDI.
+        values : dict
+            Diccionario nombre_elem -> valor. El tipo debe coincidir
+            con el tipo de la propiedad (number, switch, text).
+
+        Raises
+        ------
+        CameraError
+            Si la propiedad no existe o el tipo no es soportado.
+
+        Examples
+        --------
+        >>> cam.set_property("CCD_GAIN", {"GAIN": 100.0})
+        """
         prop = self.indi.get_property(self.device, prop_name)
         if prop is None:
             raise CameraError("Propiedad desconocida: %s" % prop_name)
@@ -491,7 +1075,33 @@ class CameraController:
             raise CameraError("Tipo de propiedad no soportado: %s" % prop.kind)
 
     def set_property_value(self, name, value):
-        """Router genérico: nombre de ajuste → setter INDI correspondiente."""
+        """Router genérico: nombre de ajuste → setter INDI correspondiente.
+
+        Mapea nombres amigables de la interfaz a los métodos internos
+        de la cámara. Soporta ajustes como "exposure", "gain", "offset",
+        "temperature", "binning", "frame_type", "resolution".
+
+        Parameters
+        ----------
+        name : str
+            Nombre del ajuste (ej: "exposure", "gain", "resolution").
+        value : any
+            Valor del ajuste. El tipo depende del ajuste:
+            - exposure, gain, offset, temperature, binning: float
+            - frame_type: str
+            - resolution: dict {"width": int, "height": int}
+
+        Raises
+        ------
+        CameraError
+            Si el ajuste es desconocido o el valor es inválido.
+
+        Examples
+        --------
+        >>> cam.set_property_value("exposure", 2.0)
+        >>> cam.set_property_value("gain", 100)
+        >>> cam.set_property_value("resolution", {"width": 1920, "height": 1080})
+        """
         _MAP = {
             "exposure":        lambda v: self.set_exposure(v),
             "stream_exposure": lambda v: self.set_stream_exposure(v),
@@ -512,10 +1122,27 @@ class CameraController:
         setter(value)
 
     def settings(self):
-        """Estado de los ajustes principales para la interfaz.
+        """Devuelve el estado de los ajustes principales para la interfaz.
 
-        Cada ajuste numérico incluye value/min/max/step (rango INDI) para que
-        la UI construya los controles dinámicamente sin hardcodear rangos.
+        Cada ajuste numérico incluye ``value/min/max/step`` (rango INDI)
+        para que la UI construya los controles dinámicamente sin
+        hardcodear rangos.
+
+        Returns
+        -------
+        dict
+            Diccionario ``{"properties": {ajuste: info}}`` donde ``info`` es:
+
+            - Para numéricos: ``{"value", "min", "max", "step", "label"}``.
+            - Para switches: ``{"value": [activo], "options": {elem: label}}``.
+
+        Examples
+        --------
+        >>> info = cam.settings()
+        >>> info["properties"]["exposure"]["value"]
+        0.1
+        >>> info["properties"]["exposure"]["min"]
+        0.001
         """
         out = {"properties": {}}
 
@@ -568,7 +1195,45 @@ class CameraController:
     # ------------------------------------------------------- snapshot
 
     def snapshot(self, exposure=None, filename=None):
-        """Captura individual: detiene el stream, expone y guarda el FITS."""
+        """Captura una imagen individual (snapshot) en formato FITS.
+
+        Detiene el streaming si está activo, expone con el tiempo dado,
+        espera el BLOB FITS y lo guarda en disco. Después, reinicia el
+        streaming si estaba activo antes.
+
+        Parameters
+        ----------
+        exposure : float, optional
+            Tiempo de exposición en segundos. Si es None, usa
+            ``config.SNAPSHOT_EXPOSURE`` (1.0s por defecto).
+        filename : str, optional
+            Nombre del archivo de salida. Si es None, genera uno con
+            timestamp: ``snapshot_YYYYMMDD_HHMMSS.fits``.
+
+        Returns
+        -------
+        str
+            Ruta completa del archivo FITS guardado.
+
+        Raises
+        ------
+        CameraError
+            Si no se recibió la imagen tras la exposición.
+
+        Notes
+        -----
+        El FITS (Flexible Image Transport System) es el formato estándar
+        en astronomía. Contiene metadatos del telescopio y la cámara.
+
+        Examples
+        --------
+        >>> path = cam.snapshot(exposure=2.0)
+        >>> print(path)
+        recordings/snapshot_20250115_103045.fits
+
+        >>> # Con nombre personalizado:
+        >>> path = cam.snapshot(filename="m42_lights.fits")
+        """
         was_streaming = self.streaming
         if was_streaming:
             self.stop_stream()
@@ -589,7 +1254,23 @@ class CameraController:
                 self.start_stream()
 
     def _wait_snapshot_blob(self, timeout=15):
-        """Espera el BLOB FITS de una exposición individual."""
+        """Espera el BLOB FITS de una exposición individual.
+
+        Parameters
+        ----------
+        timeout : float, optional
+            Tiempo máximo de espera en segundos. Por defecto 15.
+
+        Returns
+        -------
+        bytes
+            Los datos FITS de la imagen.
+
+        Raises
+        ------
+        CameraError
+            Si no se recibió el BLOB FITS en el tiempo dado.
+        """
         deadline = time.time() + timeout
         while time.time() < deadline:
             prop = self.indi.get_property(self.device, CCD1)

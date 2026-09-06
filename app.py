@@ -1,7 +1,34 @@
-"""Pi-Telescope: servidor web de control por INDI.
+"""Pi-Telescope: servidor web de control de instrumentos astronómicos.
 
-API REST + streaming MJPEG. Todo el control del hardware (cámara y montura)
-se hace exclusivamente a través del servidor INDI.
+Este es el punto de entrada de la aplicación. Flask sirve la interfaz
+web y la API REST que controla la cámara CCD y el telescopio a través
+de un servidor INDI.
+
+**Arquitectura:**
+
+```
+Navegador (JavaScript) → Flask (app.py) → INDIClient (indi.py) → indiserver
+                              ↓                                        ↓
+                    camera.py / telescope.py / recording.py    Drivers de hardware
+```
+
+**API REST:**
+
+Todos los endpoints devuelven JSON con la estructura:
+
+- Éxito: ``{"ok": true, "data": {...}}``
+- Error: ``{"ok": false, "error": "mensaje"}``
+
+**Streaming de video:**
+
+- ``/stream/mjpeg``: streaming MJPEG continuo (multipart/x-mixed-replace).
+- ``/stream/frame``: último frame como JPEG individual (polling).
+
+**Ejecución:**
+
+En producción se usa Waitress (WSGI server). En desarrollo, el servidor
+de Flask. Para señales SIGTERM en Docker, el PID 1 debe capturarlas
+(explicado en ``entrypoint.py``).
 """
 
 from flask import Flask, Response, jsonify, request, send_file
@@ -25,7 +52,6 @@ logger = log.get_logger("app")
 
 app = Flask(__name__)
 
-# El cliente INDI se conecta en segundo plano con reconexión automática.
 indi = INDIClient()
 indi.start()
 
@@ -39,15 +65,22 @@ logger.info(
     config.TELESCOPE_DEVICE,
 )
 
-
 def _auto_detect_devices():
-    """Espera a que INDI tenga dispositivos y auto-detecta cámara/telescopio."""
+    """Espera a que INDI tenga dispositivos y auto-detecta cámara/telescopio.
+
+    Se ejecuta en un hilo daemon al inicio de la aplicación. Espera
+    (máximo 30s) a que el servidor INDI tenga dispositivos disponibles,
+    luego espera (máximo 15s) a que cada dispositivo reciba DRIVER_INFO
+    (señal de carga completa del driver).
+
+    Si el dispositivo configurado no existe, intenta auto-detectar uno
+    por propiedades estándar o por nombre de driver conocido.
+    """
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if indi.list_devices():
             break
         time.sleep(0.5)
-    # Esperar a que cada dispositivo reciba DRIVER_INFO (señal de carga completa)
     deadline2 = time.monotonic() + 15
     while time.monotonic() < deadline2:
         devices = indi.list_devices()
@@ -58,7 +91,6 @@ def _auto_detect_devices():
         if all_ready:
             break
         time.sleep(0.3)
-    # Auto-detectar cámara si el dispositivo configurado no existe
     if cam.device not in indi.list_devices():
         detected = cam.detect_device()
         if detected:
@@ -67,7 +99,6 @@ def _auto_detect_devices():
             logger.warning("No se encontró ninguna cámara en INDI")
     else:
         logger.info("Cámara configurada encontrada: %s", cam.device)
-    # Auto-detectar telescopio si el dispositivo configurado no existe
     if tel.device not in indi.list_devices():
         detected = tel.detect_device()
         if detected:
@@ -77,30 +108,70 @@ def _auto_detect_devices():
     else:
         logger.info("Telescopio configurado encontrado: %s", tel.device)
 
-
 threading.Thread(target=_auto_detect_devices, daemon=True, name="auto-detect").start()
 
-
 def _json_ok(data=None):
+    """Envuelve datos en una respuesta JSON de éxito.
+
+    Parameters
+    ----------
+    data : any, optional
+        Datos a incluir. Si es None, solo devuelve ``{"ok": true}``.
+
+    Returns
+    -------
+    Response
+        Respuesta Flask JSON con status 200.
+
+    Examples
+    --------
+    >>> _json_ok({"device": "CCD Simulator"})
+    # {"ok": true, "data": {"device": "CCD Simulator"}}
+    """
     return jsonify({"ok": True, **({"data": data} if data is not None else {})})
 
 
 def _json_err(msg, code=400):
+    """Envuelve un error en una respuesta JSON.
+
+    Parameters
+    ----------
+    msg : str
+        Mensaje de error descriptivo.
+    code : int, optional
+        Código HTTP. Por defecto 400 (Bad Request).
+
+    Returns
+    -------
+    Response
+        Respuesta Flask JSON con el código de error indicado.
+
+    Examples
+    --------
+    >>> _json_err("Falta 'device'")
+    # {"ok": false, "error": "Falta 'device'"}  (status 400)
+    """
     return jsonify({"ok": False, "error": msg}), code
 
 
 @app.errorhandler(404)
 def _handle_404(e):
+    """Handler global para rutas no encontradas (404)."""
     return jsonify({"ok": False, "error": "Ruta no encontrada"}), 404
 
 
 @app.errorhandler(HTTPException)
 def _handle_http_exception(e):
+    """Handler para excepciones HTTP de Werkzeug (400, 405, 500, etc.)."""
     return jsonify({"ok": False, "error": "HTTP %s: %s" % (e.code, e.description)}), e.code
 
 
 @app.errorhandler(Exception)
 def _handle_exception(e):
+    """Handler para excepciones no controladas (500).
+
+    Registra el traceback completo en el log para depuración.
+    """
     logger.error("Excepción no controlada: %s", e, exc_info=True)
     return jsonify({"ok": False, "error": "Error interno: %s" % type(e).__name__}), 500
 
@@ -108,6 +179,27 @@ def _handle_exception(e):
 # ------------------------------------------------------------------- INDI
 
 def _prop_to_dict(prop, with_blob=False):
+    """Serializa una propiedad INDI a un diccionario JSON-friendly.
+
+    Parameters
+    ----------
+    prop : Property
+        Propiedad INDI a serializar.
+    with_blob : bool, optional
+        Si es True, incluye los datos del BLOB codificados en latin1.
+        Por defecto False (los BLOBs son pesados).
+
+    Returns
+    -------
+    dict
+        Diccionario con ``name``, ``label``, ``group``, ``state``,
+        ``perm``, ``kind`` y ``elements``.
+
+    Examples
+    --------
+    >>> _prop_to_dict(prop)
+    {'name': 'CCD_EXPOSURE', 'kind': 'number', 'elements': {...}, ...}
+    """
     elements = {}
     for name, elem in prop.elements.items():
         value = elem.value
@@ -134,6 +226,17 @@ def _prop_to_dict(prop, with_blob=False):
 
 @app.route("/api/devices")
 def api_devices():
+    """Lista todos los dispositivos INDI y sus propiedades.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true, "data": {"connected": bool, "devices": {device: [prop, ...]}, "host": str}}``
+
+    Examples
+    --------
+    GET /api/devices → {"ok": true, "data": {"connected": true, "devices": {"CCD Simulator": [...]}}}
+    """
     devices = {}
     for device in indi.list_devices():
         devices[device] = [
@@ -149,6 +252,20 @@ def api_devices():
 
 @app.route("/api/device/<device>/<propname>")
 def api_device_prop(device, propname):
+    """Obtiene una propiedad específica de un dispositivo.
+
+    Parameters
+    ----------
+    device : str
+        Nombre del dispositivo (en la URL).
+    propname : str
+        Nombre de la propiedad (en la URL).
+
+    Returns
+    -------
+    JSON
+        La propiedad serializada, o error 404 si no existe.
+    """
     prop = indi.get_property(device, propname)
     if prop is None:
         return _json_err("Propiedad no encontrada: %s/%s" % (device, propname), 404)
@@ -157,6 +274,31 @@ def api_device_prop(device, propname):
 
 @app.route("/api/device/<device>/<propname>", methods=["POST"])
 def api_device_set(device, propname):
+    """Establece el valor de una propiedad de un dispositivo.
+
+    Parameters
+    ----------
+    device : str
+        Nombre del dispositivo.
+    propname : str
+        Nombre de la propiedad.
+
+    Body JSON (opcional)
+    --------------------
+    values : dict
+        Diccionario nombre_elem -> valor. El tipo debe coincidir con
+        el tipo de la propiedad (number, switch, text).
+
+    Returns
+    -------
+    JSON
+        La propiedad actualizada, o error si falla.
+
+    Examples
+    --------
+    POST /api/device/CCD Simulator/CCD_EXPOSURE
+    Body: {"values": {"CCD_EXPOSURE_VALUE": 2.0}}
+    """
     prop = indi.get_property(device, propname)
     if prop is None:
         return _json_err("Propiedad no encontrada: %s/%s" % (device, propname), 404)
@@ -180,7 +322,19 @@ def api_device_set(device, propname):
 
 @app.route("/api/devices/available")
 def api_devices_available():
-    """Lista dispositivos clasificados por tipo (cámara, telescopio, otro)."""
+    """Lista dispositivos clasificados por tipo (cámara, telescopio, otro).
+
+    Analiza las propiedades de cada dispositivo para determinar su tipo:
+    - Cámaras: tienen CCD1 o CCD_EXPOSURE, o nombre contiene "ccd", "zwo", etc.
+    - Telescopios: tienen EQUATORIAL_EOD_COORD o TELESCOPE_MOTION_NS.
+    - Otros: no encajan en ninguna categoría.
+
+    Returns
+    -------
+    JSON
+        ``{"cameras": [...], "telescopes": [...], "other": [...],
+          "active_camera": str, "active_telescope": str}``
+    """
     _CAM_KW = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
     _TEL_KW = {"telescope", "mount", "celestron", "eqmod", "skywatcher", "losmandy", "ioptron", "gemini"}
     cameras = []
@@ -209,6 +363,18 @@ def api_devices_available():
 
 @app.route("/api/camera/device", methods=["POST"])
 def api_camera_set_device():
+    """Cambia el dispositivo de cámara activo.
+
+    Body JSON
+    ---------
+    device : str
+        Nombre del dispositivo de cámara en INDI.
+
+    Returns
+    -------
+    JSON
+        ``{"device": str}`` con el dispositivo activo.
+    """
     payload = request.get_json(silent=True) or {}
     device = payload.get("device")
     if not device:
@@ -221,6 +387,18 @@ def api_camera_set_device():
 
 @app.route("/api/telescope/device", methods=["POST"])
 def api_telescope_set_device():
+    """Cambia el dispositivo de telescopio activo.
+
+    Body JSON
+    ---------
+    device : str
+        Nombre del dispositivo de montura en INDI.
+
+    Returns
+    -------
+    JSON
+        ``{"device": str}`` con el dispositivo activo.
+    """
     payload = request.get_json(silent=True) or {}
     device = payload.get("device")
     if not device:
@@ -235,11 +413,28 @@ def api_telescope_set_device():
 
 @app.route("/api/camera/status")
 def api_camera_status():
+    """Devuelve el estado completo de la cámara.
+
+    Incluye conexión, streaming, exposición, FPS, tamaño del último
+    frame, edad del frame y errores.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true, "data": {"connected": bool, "streaming": bool, ...}}``
+    """
     return _json_ok({**cam.status(), **cam.settings()})
 
 
 @app.route("/api/camera/connect", methods=["POST"])
 def api_camera_connect():
+    """Conecta la cámara y arranca el streaming automáticamente.
+
+    Returns
+    -------
+    JSON
+        Estado de la cámara tras la conexión.
+    """
     try:
         cam.connect()
     except camera.CameraError as exc:
@@ -249,12 +444,45 @@ def api_camera_connect():
 
 @app.route("/api/camera/disconnect", methods=["POST"])
 def api_camera_disconnect():
+    """Desconecta la cámara y detiene el streaming.
+
+    Returns
+    -------
+    JSON
+        Estado de la cámara tras la desconexión.
+    """
     cam.disconnect()
     return _json_ok(cam.status())
 
 
 @app.route("/api/camera/settings", methods=["POST"])
 def api_camera_settings():
+    """Establece ajustes de la cámara (exposición, gain, etc.).
+
+    Body JSON (todos los campos son opcionales)
+    -------------------------------------------
+    exposure : float
+        Exposición para capturas (segundos).
+    stream_exposure : float
+        Exposición por frame del streaming (segundos).
+    gain : float
+        Ganancia del sensor.
+    offset : float
+        Offset del sensor.
+    temperature : float
+        Temperatura objetivo (solo cámaras refrigeradas).
+    binning : int
+        Factor de binning (1, 2, 3, 4).
+    frame_type : str
+        Tipo de frame: LIGHT, DARK, FLAT, BIAS.
+    resolution : dict
+        ``{"width": int, "height": int}`` en píxeles.
+
+    Returns
+    -------
+    JSON
+        Ajustes actualizados de la cámara.
+    """
     payload = request.get_json(silent=True) or {}
     try:
         if "exposure" in payload:
@@ -281,7 +509,20 @@ def api_camera_settings():
 
 @app.route("/api/camera/property", methods=["POST"])
 def api_camera_property():
-    """Generic setter: {name, value} → routes to the right camera method."""
+    """Setter genérico para cualquier propiedad de la cámara.
+
+    Body JSON
+    ---------
+    name : str
+        Nombre del ajuste (exposure, gain, offset, etc.).
+    value : any
+        Valor del ajuste.
+
+    Returns
+    -------
+    JSON
+        Ajustes actualizados de la cámara.
+    """
     payload = request.get_json(silent=True) or {}
     name = payload.get("name")
     value = payload.get("value")
@@ -296,6 +537,13 @@ def api_camera_property():
 
 @app.route("/api/camera/stream/start", methods=["POST"])
 def api_camera_stream_start():
+    """Inicia el streaming de video de la cámara.
+
+    Returns
+    -------
+    JSON
+        Estado de la cámara tras iniciar el stream.
+    """
     try:
         cam.start_stream()
     except camera.CameraError as exc:
@@ -305,12 +553,36 @@ def api_camera_stream_start():
 
 @app.route("/api/camera/stream/stop", methods=["POST"])
 def api_camera_stream_stop():
+    """Detiene el streaming de video.
+
+    Returns
+    -------
+    JSON
+        Estado de la cámara tras detener el stream.
+    """
     cam.stop_stream()
     return _json_ok(cam.status())
 
 
 @app.route("/api/camera/snapshot", methods=["POST"])
 def api_camera_snapshot():
+    """Captura una imagen individual (snapshot) en formato FITS.
+
+    Body JSON (opcional)
+    --------------------
+    exposure : float
+        Tiempo de exposición en segundos.
+
+    Returns
+    -------
+    JSON
+        ``{"file": str}`` con el nombre del archivo FITS guardado.
+
+    Notes
+    -----
+    El FITS (Flexible Image Transport System) es el formato estándar
+    en astronomía. Contiene la imagen y metadatos del telescopio.
+    """
     payload = request.get_json(silent=True) or {}
     try:
         path = cam.snapshot(exposure=payload.get("exposure"))
@@ -321,10 +593,20 @@ def api_camera_snapshot():
 
 @app.route("/stream/mjpeg")
 def stream_mjpeg():
-    """Stream MJPEG via multipart/x-mixed-replace.
+    """Stream MJPEG continuo via multipart/x-mixed-replace.
 
-    The browser consumes this with fetch() + ReadableStream (not <img>),
-    which works in both Chrome and Firefox with minimal latency.
+    El navegador consume este stream con fetch() + ReadableStream
+    (no con <img>). Funciona en Chrome y Firefox con latencia mínima.
+
+    Cada frame se separa con el boundary ``--frame`` y Content-Type
+    ``image/jpeg``. El stream se cierra automáticamente después de
+    3 segundos sin actividad (si la cámara no está streaming).
+
+    Returns
+    -------
+    Response
+        Respuesta HTTP con mimetype
+        ``multipart/x-mixed-replace; boundary=frame``.
     """
     def gen():
         idle = 0.0
@@ -354,10 +636,15 @@ def stream_mjpeg():
 
 @app.route("/stream/frame")
 def stream_frame():
-    """Returns the latest camera frame as a single JPEG.
+    """Devuelve el último frame de la cámara como un JPEG individual.
 
-    Used by the browser for low-latency frame polling (alternative to
-    multipart streaming). Returns 204 when no frame is available.
+    Alternativa al streaming MJPEG para polling de baja latencia.
+    Devuelve 204 (No Content) cuando no hay frame disponible.
+
+    Returns
+    -------
+    Response
+        JPEG con Content-Type ``image/jpeg``, o 204 si no hay frame.
     """
     frame = cam.latest_frame
     if not frame or not cam.streaming or not cam.connected:
@@ -376,6 +663,13 @@ def stream_frame():
 
 @app.route("/api/telescope/connect", methods=["POST"])
 def api_telescope_connect():
+    """Conecta la montura del telescopio.
+
+    Returns
+    -------
+    JSON
+        Estado de la montura tras la conexión.
+    """
     try:
         tel.connect()
     except TelescopeError as exc:
@@ -385,17 +679,42 @@ def api_telescope_connect():
 
 @app.route("/api/telescope/disconnect", methods=["POST"])
 def api_telescope_disconnect():
+    """Desconecta la montura del telescopio.
+
+    Returns
+    -------
+    JSON
+        Estado de la montura tras la desconexión.
+    """
     tel.disconnect()
     return _json_ok(tel.status())
 
 
 @app.route("/api/telescope/status")
 def api_telescope_status():
+    """Devuelve el estado completo de la montura.
+
+    Incluye conexión, posición, tasa de slew y tracking.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true, "data": {"connected": bool, "position": {...}, ...}}``
+    """
     return _json_ok(tel.status())
 
 
 @app.route("/api/telescope/position")
 def api_telescope_position():
+    """Devuelve las coordenadas actuales del telescopio (RA/DEC).
+
+    Returns
+    -------
+    JSON
+        ``{"ra_hours": float, "dec_degrees": float, "ra": str, "dec": str, "state": str}``
+
+        o error si la montura no expone posición.
+    """
     pos = tel.position()
     if pos is None:
         return _json_err("El telescopio no expone posición")
@@ -404,6 +723,18 @@ def api_telescope_position():
 
 @app.route("/api/telescope/move", methods=["POST"])
 def api_telescope_move():
+    """Mueve la montura en una dirección cardinal.
+
+    Body JSON
+    ---------
+    dir : str
+        Dirección: "north", "south", "east" o "west".
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}`` o error si la dirección es inválida.
+    """
     payload = request.get_json(silent=True) or {}
     direction = payload.get("dir")
     if direction:
@@ -416,12 +747,26 @@ def api_telescope_move():
 
 @app.route("/api/telescope/stop", methods=["POST"])
 def api_telescope_stop():
+    """Detiene todos los movimientos de la montura.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}``
+    """
     tel.stop()
     return _json_ok()
 
 
 @app.route("/api/telescope/abort", methods=["POST"])
 def api_telescope_abort():
+    """Aborta un slew (movimiento de búsqueda) en curso.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}`` o error si la montura no soporta abort.
+    """
     try:
         tel.abort()
     except TelescopeError as exc:
@@ -431,6 +776,18 @@ def api_telescope_abort():
 
 @app.route("/api/telescope/rate", methods=["POST"])
 def api_telescope_rate():
+    """Establece la tasa de slew (velocidad de movimiento).
+
+    Body JSON
+    ---------
+    rate : str
+        Nombre de la tasa: "GUIDE", "CENTERING", "FIND" o "MAX".
+
+    Returns
+    -------
+    JSON
+        ``{"rate": str}`` con la tasa realmente aplicada.
+    """
     payload = request.get_json(silent=True) or {}
     try:
         rate = tel.set_rate(payload.get("rate", config.TELESCOPE_DEFAULT_RATE))
@@ -441,6 +798,26 @@ def api_telescope_rate():
 
 @app.route("/api/telescope/goto", methods=["POST"])
 def api_telescope_goto():
+    """Mueve el telescopio a unas coordenadas RA/DEC específicas.
+
+    Body JSON
+    ---------
+    ra : float
+        Ascensión Recta en horas (0.0 a 24.0).
+    dec : float
+        Declinación en grados (-90.0 a +90.0).
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}`` o error si las coordenadas son inválidas.
+
+    Examples
+    --------
+    POST /api/telescope/goto
+    Body: {"ra": 18.6, "dec": 38.78}
+    # Apunta a la estrella Vega
+    """
     payload = request.get_json(silent=True) or {}
     try:
         ra = float(payload["ra"])
@@ -456,6 +833,18 @@ def api_telescope_goto():
 
 @app.route("/api/telescope/tracking", methods=["POST"])
 def api_telescope_tracking():
+    """Activa o desactiva el tracking (seguimiento de estrellas).
+
+    Body JSON
+    ---------
+    on : bool
+        True para activar, False para desactivar.
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}`` o error si la montura no soporta tracking.
+    """
     payload = request.get_json(silent=True) or {}
     try:
         tel.tracking(bool(payload.get("on")))
@@ -468,6 +857,13 @@ def api_telescope_tracking():
 
 @app.route("/api/record/start", methods=["POST"])
 def api_record_start():
+    """Inicia una grabación de video AVI.
+
+    Returns
+    -------
+    JSON
+        ``{"path": str, "fps": int, "width": int, "height": int}``
+    """
     try:
         info = rec.start()
     except (RuntimeError, ValueError) as exc:
@@ -477,6 +873,15 @@ def api_record_start():
 
 @app.route("/api/record/stop", methods=["POST"])
 def api_record_stop():
+    """Detiene la grabación actual.
+
+    Returns
+    -------
+    JSON
+        ``{"path": str, "frames": int, "duration": float}``
+
+        o error 409 si no hay grabación en curso.
+    """
     info = rec.stop()
     if info is None:
         return _json_err("No hay grabación en curso", 409)
@@ -485,11 +890,30 @@ def api_record_stop():
 
 @app.route("/api/recordings")
 def api_recordings():
+    """Lista todas las grabaciones disponibles.
+
+    Returns
+    -------
+    JSON
+        ``{"recording": dict, "files": [{"name", "size", "mtime"}, ...]}``
+    """
     return _json_ok({"recording": rec.status(), "files": rec.list_recordings()})
 
 
 @app.route("/api/recordings/<name>", methods=["DELETE"])
 def api_recording_delete(name):
+    """Borra un archivo de grabación.
+
+    Parameters
+    ----------
+    name : str
+        Nombre del archivo a borrar (en la URL).
+
+    Returns
+    -------
+    JSON
+        ``{"ok": true}`` o error 404 si no existe.
+    """
     try:
         rec.delete(name)
     except (ValueError, FileNotFoundError) as exc:
@@ -499,6 +923,23 @@ def api_recording_delete(name):
 
 @app.route("/recordings/<name>")
 def download_recording(name):
+    """Descarga un archivo de grabación.
+
+    Parameters
+    ----------
+    name : str
+        Nombre del archivo a descargar (en la URL).
+
+    Returns
+    -------
+    Response
+        El archivo como adjunto (Content-Disposition: attachment).
+
+    Notes
+    -----
+    Se valida que el nombre no contenga ``/`` o ``\\`` para prevenir
+    path traversal.
+    """
     if "/" in name or "\\" in name:
         return _json_err("Nombre inválido", 400)
     path = os.path.join(config.RECORDINGS_DIR, name)
@@ -509,6 +950,19 @@ def download_recording(name):
 
 @app.route("/api/logs")
 def api_logs():
+    """Devuelve las últimas líneas de log del buffer en memoria.
+
+    Parameters (query string)
+    -------------------------
+    level : str, optional
+        Filtrar por nivel de log (INFO, WARNING, ERROR, etc.).
+
+    Returns
+    -------
+    JSON
+        ``{"log": str, "file": str}`` con las líneas y la ruta del
+        fichero de log.
+    """
     level = (request.args.get("level") or "").upper()
     tail = log.read_tail(500)
     if level:
@@ -519,13 +973,33 @@ def api_logs():
 
 @app.route("/api/logs/clear", methods=["POST"])
 def api_logs_clear():
+    """Vacía el buffer de logs en memoria.
+
+    Returns
+    -------
+    JSON
+        ``{"cleared": true}``
+    """
     log.clear_buffer()
     return _json_ok({"cleared": True})
 
 
 @app.route("/api/logs", methods=["POST"])
 def api_logs_push():
-    """Registra un evento del navegador en el buffer del servidor."""
+    """Registra un evento del navegador en el buffer del servidor.
+
+    Body JSON
+    ---------
+    level : str, optional
+        Nivel de log: INFO, WARNING, ERROR. Por defecto INFO.
+    msg : str
+        Mensaje a registrar.
+
+    Returns
+    -------
+    JSON
+        ``{"logged": true}``
+    """
     data = request.get_json(silent=True) or {}
     level = (data.get("level") or "INFO").upper()
     msg = data.get("msg") or ""
@@ -538,6 +1012,13 @@ def api_logs_push():
 
 @app.route("/api/logs/raw")
 def api_logs_raw():
+    """Devuelve los logs crudos en texto plano (para depuración).
+
+    Returns
+    -------
+    Response
+        Texto plano con Content-Type ``text/plain; charset=utf-8``.
+    """
     tail = log.read_tail(2000)
     return Response(tail, mimetype="text/plain; charset=utf-8",
                    headers={"Cache-Control": "no-store"})
@@ -547,6 +1028,13 @@ def api_logs_raw():
 
 @app.route("/api/status")
 def api_status():
+    """Devuelve el estado completo del sistema (cámara + telescopio + grabación).
+
+    Returns
+    -------
+    JSON
+        ``{"indi_connected": bool, "camera": {...}, "telescope": {...}, "recording": {...}}``
+    """
     data = {
         "indi_connected": indi.connected,
         "camera": {**cam.status(), **cam.settings()},
@@ -560,19 +1048,24 @@ def api_status():
 
 @app.route("/")
 def index():
+    """Sirve la interfaz web principal (index.html)."""
     return app.send_static_file("index.html")
 
 
 @app.route("/api/docs/")
 def api_docs():
+    """Sirve la documentación Swagger UI de la API."""
     return app.send_static_file("docs.html")
 
 
 if __name__ == "__main__":
-    # como PID 1 en el contenedor, las señales con disposición por defecto se
-    # ignoran (man pid_namespaces): hay que capturar SIGTERM/SIGINT para que
-    # podman/podman-compose puedan parar el contenedor sin recurrir a SIGKILL
     def _handle_shutdown(signum, frame):
+        """Handler de SIGTERM/SIGINT para apagado limpio.
+
+        En Docker, PID 1 ignora señales por defecto. Este handler
+        convierte la señal en SystemExit para que Flask se detenga
+        limpiamente.
+        """
         logger.info("Recibida señal %s; apagando servidor", signum)
         raise SystemExit(0)
 

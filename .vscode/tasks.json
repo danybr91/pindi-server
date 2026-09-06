@@ -1,0 +1,143 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Test: all unit tests",
+      "type": "shell",
+      "command": "python3 tests/test_avi_writer.py && python3 tests/test_indi_parser.py && python3 tests/test_telescope.py && python3 tests/test_smoke_app.py",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: uno a la vez (avi)",
+      "type": "shell",
+      "command": "python3 tests/test_avi_writer.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: uno a la vez (indi parser)",
+      "type": "shell",
+      "command": "python3 tests/test_indi_parser.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: uno a la vez (telescope)",
+      "type": "shell",
+      "command": "python3 tests/test_telescope.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: uno a la vez (smoke app)",
+      "type": "shell",
+      "command": "python3 tests/test_smoke_app.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: integración (requiere indiserver)",
+      "type": "shell",
+      "command": "python3 tests/test_integration.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: integración (sim cámara, requiere indiserver)",
+      "type": "shell",
+      "command": "python3 tests/test_camera_sim.py",
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker: build & up (test env)",
+      "type": "shell",
+      "command": "docker compose up --build -d",
+      "group": "build",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker: up & logs app (ejecuta la app en el contenedor)",
+      "type": "shell",
+      "command": "docker compose up --build -d && docker compose logs -f app",
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker: execute app in container (shell)",
+      "type": "shell",
+      "command": "docker compose exec app bash",
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker: down (stop test env)",
+      "type": "shell",
+      "command": "docker compose down",
+      "group": "build",
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Compile: py_compile todos los .py",
+      "type": "shell",
+      "command": "python3 -m py_compile app.py api.py camera.py config.py entrypoint.py indi.py log.py recording.py telescope.py",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": {
+        "owner": "python",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^\\s+File \"([^\"]+)\", line (\\d+)(, in (\\S+))?",
+          "file": 1,
+          "line": 2,
+          "message": 4
+        }
+      }
+    }
+  ]
+}

@@ -1,8 +1,61 @@
-"""Grabación de video en AVI/MJPEG sin dependencias externas (sin ffmpeg).
+"""Grabación de video en AVI/MJPEG sin dependencias externas.
 
-Los frames llegan como JPEG ya comprimidos por el driver INDI; se empaquetan
-en un contenedor AVI (RIFF) estándar: cabecera hdrl, lista movi con chunks
-'00dc' (todos keyframe) e índice idx1. Reproducible en VLC y en navegadores.
+Este módulo graba el streaming de video de la cámara CCD en archivos
+AVI (Audio Video Interleave) usando el contenedor RIFF (Resource
+Interchange File Format). No necesita ffmpeg ni ninguna dependencia
+externa.
+
+**Formato AVI/RIFF:**
+
+AVI es un formato de contenedor que organiza los datos en "chunks"
+(bloques). La estructura es::
+
+    RIFF 'AVI '
+    ├─ LIST 'hdrl'    (cabecera: información del video)
+    │  ├─ avih        (atributos generales: FPS, dimensiones)
+    │  └─ LIST 'strl' (información del stream de video)
+    │     ├─ strh     (cabecera del stream: codec, escala, rate)
+    │     └─ strf     (formato del bitmap: bits por píxel, compresión)
+    ├─ LIST 'movi'    (datos de video: chunks '00dc' con frames JPEG)
+    └─ 'idx1'         (índice: offset de cada frame para seeking)
+
+**Flujo de grabación:**
+
+1. ``AVIRecorder.__init__()``: crea el archivo y escribe la cabecera
+   con campos vacíos (se parchean al cerrar).
+2. ``write_frame(jpeg)``: escribe cada frame JPEG como chunk '00dc'.
+3. ``close()``: escribe el índice ``idx1`` y parchea los tamaños
+   en la cabecera.
+
+**Compresión MJPEG:**
+
+Los frames ya vienen comprimidos como JPEG por el driver INDI. El
+formato AVI los almacena tal cual (compresión "MJPG" en la cabecera).
+Cada chunk contiene un JPEG completo (keyframe).
+
+**Sin audio:**
+
+El formato AVI soporta audio, pero este módulo solo graba video.
+El stream ``strh`` tiene ``dwSampleSize = 0`` (sin audio).
+
+Examples
+--------
+Grabación directa con AVIRecorder::
+
+    from recording import AVIRecorder, jpeg_size
+
+    # Obtener dimensiones del primer frame
+    width, height = jpeg_size(first_frame)
+
+    # Crear grabador
+    recorder = AVIRecorder("output.avi", width, height, fps=30)
+
+    # Grabar frames
+    for frame in camera_frames:
+        recorder.write_frame(frame)
+
+    # Cerrar (escribe índice y parchea cabecera)
+    recorder.close()
 """
 
 import os
@@ -17,7 +70,42 @@ logger = get_logger("recording")
 
 
 def jpeg_size(data):
-    """Devuelve (ancho, alto) de un JPEG leyendo el marcador SOF."""
+    """Extrae las dimensiones (ancho, alto) de un JPEG leyendo el marcador SOF.
+
+    Los archivos JPEG contienen marcadores que definen la estructura.
+    El marcador SOF (Start Of Frame) contiene las dimensiones de la
+    imagen. Este método escanea el JPEG buscando marcadores SOF
+    válidos y extrae ancho/alto.
+
+    Parameters
+    ----------
+    data : bytes
+        Datos JPEG completos.
+
+    Returns
+    -------
+    tuple[int, int] or tuple[None, None]
+        ``(ancho, alto)`` si se encontró el marcador SOF, o
+        ``(None, None)`` si el JPEG está incompleto o no contiene
+        un marcador SOF válido.
+
+    Notes
+    -----
+    Los marcadores SOF válidos son: 0xC0-0xC3, 0xC5-0xC7, 0xC9-0xCB,
+    0xCD-0xCF. Estos cubren los modos de compresión JPEG estándar.
+
+    Examples
+    --------
+    >>> # JPEG válido de 1920x1080:
+    >>> data = open("frame.jpg", "rb").read()
+    >>> width, height = jpeg_size(data)
+    >>> print(f"{width}x{height}")
+    1920x1080
+
+    >>> # Datos no válidos:
+    >>> jpeg_size(b"no soy un jpeg")
+    (None, None)
+    """
     i = 2
     n = len(data)
     while i + 8 < n:
@@ -43,7 +131,51 @@ def jpeg_size(data):
 
 
 class AVIRecorder:
-    """Escribe frames MJPEG en un archivo AVI (RIFF)."""
+    """Escribe frames MJPEG en un archivo AVI (contenedor RIFF).
+
+    Crea un archivo AVI válido con cabecera ``hdrl``, lista ``movi``
+    con chunks ``00dc`` (video JPEG) e índice ``idx1``. Reproducible
+    en VLC, navegadores y la mayoría de reproductores.
+
+    Parameters
+    ----------
+    path : str
+        Ruta del archivo de salida (se crea o sobreescribe).
+    width : int
+        Ancho de la imagen en píxeles.
+    height : int
+        Alto de la imagen en píxeles.
+    fps : int, optional
+        Frames por segundo. Por defecto 30. Se ajusta a 1 mínimo.
+
+    Attributes
+    ----------
+    path : str
+        Ruta del archivo.
+    width : int
+        Ancho de la imagen.
+    height : int
+        Alto de la imagen.
+    fps : int
+        Frames por segundo.
+    frames : int
+        Número de frames escritos hasta el momento.
+
+    Notes
+    -----
+    La cabecera se escribe al ``__init__()`` con campos vacíos (total
+    frames = 0, tamaños = 0). Estos valores se parchean en ``close()``
+    cuando se conoce el número real de frames.
+
+    Examples
+    --------
+    >>> recorder = AVIRecorder("output.avi", 1920, 1080, fps=30)
+    >>> recorder.write_frame(jpeg_bytes)
+    >>> recorder.write_frame(jpeg_bytes)
+    >>> recorder.close()
+    >>> print(f"Grabado: {recorder.frames} frames")
+    Grabado: 2 frames
+    """
 
     _AVIHEADER = "<14I"
     _STREAMHEADER = "<4s4sIHHIIIIIIIIiiii"
@@ -69,6 +201,11 @@ class AVIRecorder:
     # ------------------------------------------------------------ cabecera
 
     def _write_header(self):
+        """Escribe la cabecera AVI/RIFF con campos vacíos.
+
+        Crea la estructura completa ``RIFF > hdrl + movi`` con valores
+        placeholders que se parchean en ``close()``.
+        """
         fh = self._fh
         fh.write(b"RIFF")
         fh.write(struct.pack("<I", 0))  # tamaño RIFF (se parchea al cerrar)
@@ -148,6 +285,28 @@ class AVIRecorder:
     # ------------------------------------------------------------ frames
 
     def write_frame(self, jpeg):
+        """Escribe un frame JPEG en la lista ``movi``.
+
+        Cada frame se escribe como un chunk ``00dc`` (stream 0, datos
+        de video comprimidos). Si el tamaño es impar, se agrega un
+        byte de relleno (padding) para alineación.
+
+        Parameters
+        ----------
+        jpeg : bytes
+            Frame JPEG comprimido.
+
+        Notes
+        -----
+        Los offsets en el índice ``_idx`` son relativos al inicio de
+        la lista ``movi`` (no al inicio del archivo).
+
+        Examples
+        --------
+        >>> recorder.write_frame(jpeg_bytes)
+        >>> recorder.frames
+        1
+        """
         fh = self._fh
         offset = fh.tell() - self._movi_data_start
         size = len(jpeg)
@@ -163,7 +322,25 @@ class AVIRecorder:
     # ------------------------------------------------------------ cierre
 
     def close(self):
-        """Escribe el índice idx1 y parchea los tamaños de la cabecera."""
+        """Cierra el archivo AVI y escribe el índice ``idx1``.
+
+        Parchea los tamaños en la cabecera que quedaron en 0 al crear
+        el archivo:
+
+        - ``RIFF``: tamaño total del archivo.
+        - ``movi``: tamaño de la lista de frames.
+        - ``avih``: dwTotalFrames y dwSuggestedBufferSize.
+        - ``strh``: dwLength y dwSuggestedBufferSize.
+
+        Después de ``close()``, el archivo AVI es válido y reproducible.
+
+        Examples
+        --------
+        >>> recorder = AVIRecorder("out.avi", 640, 480)
+        >>> recorder.write_frame(frame)
+        >>> recorder.close()
+        >>> # out.avi es un AVI válido y reproducible
+        """
         fh = self._fh
         movi_size = fh.tell() - (self._movi_size_pos + 4)
         idx_data = b"".join(
@@ -191,7 +368,34 @@ class AVIRecorder:
 
 
 class RecordingManager:
-    """Arranca/para grabaciones y las lista/borra."""
+    """Gestiona grabaciones de video: arrancar, parar, listar, borrar.
+
+    Se conecta al ``CameraController`` como listener de frames y
+    los escribe en archivos AVI cuando hay una grabación activa.
+
+    Parameters
+    ----------
+    camera : CameraController
+        Controlador de cámara del que se recibirán los frames.
+
+    Attributes
+    ----------
+    recording : bool
+        True si hay una grabación en curso.
+    recorder : AVIRecorder or None
+        Instancia del grabador actual, o None si no está grabando.
+
+    Examples
+    --------
+    >>> rec = RecordingManager(cam)
+    >>> info = rec.start()
+    >>> print(f"Grabando: {info['path']}")
+    Grabando: recordings/video_20250115_103045.avi
+    >>> # ... esperar ...
+    >>> info = rec.stop()
+    >>> print(f"Duración: {info['duration']}s")
+    Duración: 30.0s
+    """
 
     def __init__(self, camera):
         self.camera = camera
@@ -203,12 +407,20 @@ class RecordingManager:
 
     @staticmethod
     def _ensure_dir():
+        """Crea el directorio de grabaciones si no existe."""
         try:
             os.makedirs(config.RECORDINGS_DIR, exist_ok=True)
         except OSError:
             pass
 
     def _on_frame(self, jpeg):
+        """Callback del listener de frames: escribe el frame si está grabando.
+
+        Parameters
+        ----------
+        jpeg : bytes
+            Frame JPEG recibido del streaming de la cámara.
+        """
         with self._lock:
             rec = self.recorder
             if rec is not None:
@@ -216,9 +428,25 @@ class RecordingManager:
 
     @property
     def recording(self):
+        """bool: True si hay una grabación en curso."""
         return self.recorder is not None
 
     def estimated_fps(self):
+        """Estima los FPS actuales del streaming.
+
+        Mide la frecuencia de llegada de frames en los últimos 2
+        segundos para estimar los FPS reales del stream.
+
+        Returns
+        -------
+        float
+            FPS estimados (0.0 si no hay suficientes frames).
+
+        Examples
+        --------
+        >>> rec.estimated_fps()
+        29.5
+        """
         now = time.time()
         self._frame_times = [t for t in self._frame_times if now - t < 2.0]
         n = len(self._frame_times)
@@ -227,19 +455,52 @@ class RecordingManager:
         return 0.0
 
     def start(self, filename=None):
+        """Inicia una grabación de video.
+
+        Garantiza que el streaming está activo, obtiene las dimensiones
+        del primer frame y crea un ``AVIRecorder``.
+
+        Parameters
+        ----------
+        filename : str, optional
+            Nombre del archivo de salida. Si es None, genera uno con
+            timestamp: ``video_YYYYMMDD_HHMMSS.avi``.
+
+        Returns
+        -------
+        dict
+            Información de la grabación:
+
+            - ``path``: str, ruta completa del archivo.
+            - ``fps``: int, frames por segundo.
+            - ``width``: int, ancho de la imagen.
+            - ``height``: int, alto de la imagen.
+
+        Raises
+        ------
+        RuntimeError
+            Si ya hay una grabación en curso, no hay imagen disponible,
+            o no se pudo leer el tamaño del frame JPEG.
+
+        Examples
+        --------
+        >>> info = rec.start()
+        >>> print(f"Grabando {info['width']}x{info['height']} a {info['fps']} FPS")
+        Grabando 1920x1080 a 30 FPS
+
+        >>> # Con nombre personalizado:
+        >>> info = rec.start(filename="m42_lights.avi")
+        """
         with self._lock:
             if self.recorder is not None:
                 raise RuntimeError("Ya hay una grabación en curso")
             if self.camera.streaming and self.camera.last_frame_time \
                     and time.time() - self.camera.last_frame_time > 3.0:
-                # stream atascado: reiniciarlo antes de grabar
                 try:
                     self.camera.restart_stream()
                 except Exception:
                     logger.exception("No se pudo reiniciar el stream antes de grabar")
             else:
-                # garantizar stream activo (también recupera el caso de que se
-                # haya apagado silenciosamente sin que nadie lo reinicie)
                 try:
                     self.camera.ensure_stream()
                 except Exception:
@@ -263,6 +524,26 @@ class RecordingManager:
             return {"path": path, "fps": fps, "width": width, "height": height}
 
     def stop(self):
+        """Detiene la grabación actual y cierra el archivo AVI.
+
+        Returns
+        -------
+        dict or None
+            Información de la grabación terminada:
+
+            - ``path``: str, ruta del archivo.
+            - ``frames``: int, total de frames grabados.
+            - ``duration``: float, duración en segundos.
+
+            Devuelve None si no había grabación en curso.
+
+        Examples
+        --------
+        >>> info = rec.stop()
+        >>> if info:
+        ...     print(f"Grabado: {info['frames']} frames en {info['duration']}s")
+        Grabado: 900 frames en 30.0s
+        """
         with self._lock:
             rec, self.recorder = self.recorder, None
             if rec is None:
@@ -273,6 +554,32 @@ class RecordingManager:
             return {"path": rec.path, "frames": rec.frames, "duration": duration}
 
     def status(self):
+        """Devuelve el estado de la grabación para la interfaz.
+
+        Returns
+        -------
+        dict
+            Si no está grabando: ``{"recording": False}``.
+
+            Si está grabando:
+
+            - ``recording``: True
+            - ``path``: str, nombre del archivo.
+            - ``frames``: int, frames grabados hasta ahora.
+            - ``duration``: float, segundos desde el inicio.
+            - ``fps``: int, frames por segundo.
+            - ``width``: int, ancho de la imagen.
+            - ``height``: int, alto de la imagen.
+
+        Examples
+        --------
+        >>> rec.status()
+        {'recording': False}
+
+        >>> # Durante una grabación:
+        >>> rec.status()
+        {'recording': True, 'path': 'video_20250115_103045.avi', ...}
+        """
         if self.recorder is None:
             return {"recording": False}
         return {
@@ -286,6 +593,22 @@ class RecordingManager:
         }
 
     def list_recordings(self):
+        """Lista todas las grabaciones disponibles en el directorio.
+
+        Returns
+        -------
+        list[dict]
+            Lista ordenada por nombre con:
+
+            - ``name``: str, nombre del archivo.
+            - ``size``: int, tamaño en bytes.
+            - ``mtime``: float, timestamp de última modificación.
+
+        Examples
+        --------
+        >>> rec.list_recordings()
+        [{'name': 'video_20250115_103045.avi', 'size': 1234567, 'mtime': 1705312245.0}]
+        """
         self._ensure_dir()
         out = []
         for name in sorted(os.listdir(config.RECORDINGS_DIR)):
@@ -299,6 +622,25 @@ class RecordingManager:
         return out
 
     def delete(self, name):
+        """Borra un archivo de grabación.
+
+        Parameters
+        ----------
+        name : str
+            Nombre del archivo a borrar (sin directorio).
+
+        Raises
+        ------
+        ValueError
+            Si el nombre contiene ``/`` o ``\\`` (intento de path traversal).
+        FileNotFoundError
+            Si el archivo no existe o no es una grabación válida.
+
+        Examples
+        --------
+        >>> rec.delete("video_20250115_103045.avi")
+        True
+        """
         if "/" in name or "\\" in name:
             raise ValueError("Nombre de archivo inválido")
         path = os.path.join(config.RECORDINGS_DIR, name)

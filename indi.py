@@ -1,13 +1,70 @@
 """Cliente INDI en Python puro (sin dependencias externas).
 
-Se conecta por TCP al indiserver y habla el protocolo XML (versión 1.7).
-El flujo de red se parsea de forma incremental con expat: los mensajes INDI
-(una raíz XML por mensaje) llegan concatenados en el mismo socket.
+INDI (Instrument Neutral Distributed Interface) es un protocolo estándar
+en astronomía para controlar instrumentos: cámaras CCD, monturas, focuser,
+filtros, etc. La comunicación se hace por TCP (puerto 7624 por defecto)
+usando XML.
 
-Mantiene un almacén de dispositivos y propiedades (def*Vector / set*Vector)
-y permite enviar comandos new*Vector. Los BLOBs (base64) se decodifican a
-bytes; el streaming de video de la cámara llega como BLOB de la propiedad
-CCD1 con formato ".stream_jpg".
+**Conceptos clave del protocolo:**
+
+- **indiserver**: Proceso servidor que se comunica directamente con el
+  hardware (drivers). Este módulo se conecta a indiserver como cliente.
+- **Dispositivo** (device): Un instrumento físico (ej: "ZWO ASI294").
+- **Propiedad** (property/vector): Un parámetro del dispositivo
+  (ej: "CCD_EXPOSURE" para la exposición de la cámara).
+- **Elemento**: Un valor individual dentro de una propiedad. Las
+  propiedades pueden tener múltiples elementos (ej: una propiedad
+  "CCD_FRAME" puede tener "WIDTH" y "HEIGHT").
+- **BLOB** (Binary Large Object): Datos binarios que viajan por INDI,
+  como imágenes JPEG de video o archivos FITS de capturas.
+
+**Flujo de datos:**
+
+1. Al conectar, el cliente envía ``<getProperties version="1.7"/>`` para
+   solicitar el estado actual de todos los dispositivos.
+2. El servidor responde con mensajes ``def*Vector`` (definir propiedad)
+   que describen las propiedades disponibles.
+3. Cuando cambia un valor, el servidor envía ``set*Vector`` (actualizar).
+4. Para enviar comandos, el cliente envía ``new*Vector`` (establecer).
+5. Los BLOBs (imágenes) se decodifican de base64 a bytes.
+
+**Almacén de datos:**
+
+El cliente mantiene un diccionario ``devices`` con la estructura::
+
+    {
+        "ZWO ASI294": {
+            "CCD_EXPOSURE": Property(kind="number", elements={"CCD_EXPOSURE_VALUE": Element(0.1)}),
+            "CCD1": Property(kind="blob", elements={"CCD1": Element(bytes)}),
+        }
+    }
+
+**Hilos:**
+
+``INDIClient`` corre en un daemon thread con reconexión automática.
+Se usa ``threading.RLock`` + ``Condition`` para sincronizar el acceso
+al almacén de propiedades entre el hilo de red y el hilo principal.
+
+Examples
+--------
+Uso básico del cliente::
+
+    from indi import INDIClient
+
+    client = INDIClient(host="127.0.0.1", port=7624)
+    client.start()
+
+    # Esperar a que haya dispositivos
+    client.wait_property("CCD Simulator", "CONNECTION", timeout=5.0)
+
+    # Consultar una propiedad
+    prop = client.get_property("CCD Simulator", "CCD_EXPOSURE")
+    print(prop.value("CCD_EXPOSURE_VALUE"))  # 0.1
+
+    # Enviar un comando
+    client.set_number("CCD Simulator", "CCD_EXPOSURE", {"CCD_EXPOSURE_VALUE": 2.0})
+
+    client.stop()
 """
 
 import base64
@@ -23,9 +80,16 @@ from log import get_logger
 logger = get_logger("indi")
 
 STATE_IDLE = "Idle"
+"""str: Estado de una propiedad: inactiva, sin cambios recientes."""
+
 STATE_OK = "Ok"
+"""str: Estado de una propiedad: operación completada correctamente."""
+
 STATE_BUSY = "Busy"
+"""str: Estado de una propiedad: procesando (ej: exposición en curso)."""
+
 STATE_ALERT = "Alert"
+"""str: Estado de una propiedad: error o condición de advertencia."""
 
 _VECTOR_KINDS = {
     "defNumberVector": "number", "setNumberVector": "number", "newNumberVector": "number",
@@ -33,14 +97,78 @@ _VECTOR_KINDS = {
     "defTextVector": "text", "setTextVector": "text", "newTextVector": "text",
     "defBLOBVector": "blob", "setBLOBVector": "blob", "newBLOBVector": "blob",
 }
+"""dict: Mapa de nombres de tags INDI a tipos de propiedad.
+
+INDI usa prefijos para indicar la acción:
+- ``def*Vector``: definir una propiedad (el servidor la anuncia).
+- ``set*Vector``: actualizar una propiedad (el servidor notifica cambios).
+- ``new*Vector``: enviar un comando (el cliente establece valores).
+
+Los sufijos indican el tipo: Number, Switch, Text, BLOB.
+"""
 
 
 class INDIError(Exception):
-    """Error de conexión o de protocolo con el servidor INDI."""
+    """Error de conexión o de protocolo con el servidor INDI.
+
+    Se lanza cuando:
+    - No se puede conectar al servidor INDI.
+    - Se pierde la conexión durante la comunicación.
+    - Se detecta un error de protocolo.
+
+    Examples
+    --------
+    >>> raise INDIError("No conectado al servidor INDI")
+    Traceback (most recent call last):
+        ...
+    indi.INDIError: No conectado al servidor INDI
+    """
 
 
 class Element:
-    """Un elemento (oneNumber/oneSwitch/oneText/oneBLOB) de una propiedad."""
+    """Un elemento (valor individual) de una propiedad INDI.
+
+    Cada propiedad puede contener múltiples elementos. Por ejemplo,
+    la propiedad ``CCD_FRAME`` tiene elementos ``WIDTH`` y ``HEIGHT``.
+
+    Los elementos se almacenan en ``Property.elements`` como un
+    diccionario nombre -> Element.
+
+    Parameters
+    ----------
+    name : str
+        Nombre del elemento (ej: "WIDTH", "CCD_EXPOSURE_VALUE").
+    value : any
+        Valor actual. El tipo depende del tipo de propiedad:
+        - number: float (ej: 0.1, 1920.0)
+        - switch: str "On" o "Off"
+        - text: str (ej: "MJPEG")
+        - blob: bytes (datos binarios, ej: imagen JPEG)
+    attrs : dict, optional
+        Atributos XML del elemento. Puede contener ``label`` (nombre
+        legible), ``min``, ``max``, ``step`` (rango para numéricos).
+
+    Attributes
+    ----------
+    name : str
+        Nombre del elemento.
+    label : str
+        Nombre legible para la interfaz. Si no se proporciona, usa ``name``.
+    value : any
+        Valor actual del elemento.
+    attrs : dict
+        Atributos XML originales (min, max, step, format, etc.).
+
+    Examples
+    --------
+    >>> elem = Element("WIDTH", 1920.0, {"min": "320", "max": "3840", "label": "Ancho"})
+    >>> elem.name
+    'WIDTH'
+    >>> elem.value
+    1920.0
+    >>> elem.attrs["min"]
+    '320'
+    """
 
     __slots__ = ("name", "label", "value", "attrs")
 
@@ -53,13 +181,76 @@ class Element:
 
 
 class Property:
-    """Una propiedad de un dispositivo INDI (vector de elementos)."""
+    """Una propiedad (vector) de un dispositivo INDI.
+
+    En INDI, una propiedad es un grupo de elementos relacionados.
+    Por ejemplo, ``CCD_EXPOSURE`` es una propiedad numérica con un
+    elemento ``CCD_EXPOSURE_VALUE`` que contiene el tiempo de exposición.
+
+    Las propiedades tienen un ``kind`` (tipo) que determina el tipo
+    de sus elementos:
+
+    - ``number``: valores numéricos (float). Ej: exposición, gain.
+    - ``switch``: interruptores On/Off. Ej: conectar/desconectar.
+    - ``text``: cadenas de texto. Ej: nombre de archivo.
+    - ``blob``: datos binarios. Ej: imágenes JPEG, archivos FITS.
+
+    Parameters
+    ----------
+    device : str
+        Nombre del dispositivo al que pertenece.
+    name : str
+        Nombre de la propiedad (ej: "CCD_EXPOSURE").
+    kind : str
+        Tipo de propiedad: "number", "switch", "text" o "blob".
+    attrs : dict, optional
+        Atributos XML de la propiedad. Puede contener ``label``,
+        ``group``, ``state``, ``perm``, ``rule``, ``timeout``,
+        ``timestamp``, ``message``.
+
+    Attributes
+    ----------
+    device : str
+        Nombre del dispositivo.
+    name : str
+        Nombre de la propiedad.
+    kind : str
+        Tipo de propiedad.
+    label : str
+        Nombre legible para la interfaz.
+    group : str
+        Grupo al que pertenece (para organizar en la UI).
+    state : str
+        Estado actual: "Idle", "Ok", "Busy" o "Alert".
+    perm : str
+        Permisos: "r" (solo lectura), "rw" (lectura/escritura).
+    rule : str
+        Regla para switches: "OneOfMany", "AtMostOne", "AnyOfMany".
+    timeout : str
+        Timeout en milisegundos (0 = sin timeout).
+    timestamp : str
+        Última marca de tiempo del servidor.
+    message : str
+        Mensaje del driver (ej: errores, info).
+    elements : dict
+        Diccionario nombre -> Element con los valores actuales.
+
+    Examples
+    --------
+    >>> prop = Property("CCD Simulator", "CCD_EXPOSURE", "number",
+    ...                 {"label": "Exposición", "state": "Ok", "perm": "rw"})
+    >>> prop.state
+    'Ok'
+    >>> prop.is_ok()
+    True
+    >>> prop.get("CCD_EXPOSURE_VALUE")  # None si no existe aún
+    """
 
     def __init__(self, device, name, kind, attrs=None):
         attrs = attrs or {}
         self.device = device
         self.name = name
-        self.kind = kind  # "number" | "switch" | "text" | "blob"
+        self.kind = kind
         self.label = attrs.get("label", name)
         self.group = attrs.get("group", "")
         self.state = attrs.get("state", STATE_IDLE)
@@ -68,41 +259,174 @@ class Property:
         self.timeout = attrs.get("timeout", "0")
         self.timestamp = attrs.get("timestamp", "")
         self.message = attrs.get("message", "")
-        self.elements = {}  # nombre -> Element (orden de llegada)
+        self.elements = {}
 
     def get(self, name):
+        """Devuelve un elemento por nombre, o None si no existe.
+
+        Parameters
+        ----------
+        name : str
+            Nombre del elemento a buscar.
+
+        Returns
+        -------
+        Element or None
+            El elemento solicitado, o None si no existe.
+
+        Examples
+        --------
+        >>> prop = Property("dev", "PROP", "number")
+        >>> prop.elements["WIDTH"] = Element("WIDTH", 1920.0)
+        >>> prop.get("WIDTH").value
+        1920.0
+        >>> prop.get("HEIGHT")  # None
+        """
         return self.elements.get(name)
 
     def value(self, name):
+        """Devuelve el valor de un elemento, o None si no existe.
+
+        Es un atajo para ``prop.get(name).value``.
+
+        Parameters
+        ----------
+        name : str
+            Nombre del elemento.
+
+        Returns
+        -------
+        any or None
+            El valor del elemento, o None si no existe.
+
+        Examples
+        --------
+        >>> prop = Property("dev", "PROP", "number")
+        >>> prop.elements["GAIN"] = Element("GAIN", 100.0)
+        >>> prop.value("GAIN")
+        100.0
+        >>> prop.value("OFFSET")  # None
+        """
         elem = self.elements.get(name)
         return elem.value if elem is not None else None
 
     def switch(self, name):
+        """Devuelve True si un elemento switch está en "On".
+
+        Útil para consultar el estado de interruptores como
+        ``CONNECTION`` > ``CONNECT`` o ``CCD_VIDEO_STREAM`` > ``STREAM_ON``.
+
+        Parameters
+        ----------
+        name : str
+            Nombre del elemento switch.
+
+        Returns
+        -------
+        bool
+            True si el valor es "On", False en cualquier otro caso
+            (incluyendo "Off" o si el elemento no existe).
+
+        Examples
+        --------
+        >>> prop = Property("dev", "CONNECTION", "switch")
+        >>> prop.elements["CONNECT"] = Element("CONNECT", "On")
+        >>> prop.switch("CONNECT")
+        True
+        >>> prop.elements["DISCONNECT"] = Element("DISCONNECT", "Off")
+        >>> prop.switch("DISCONNECT")
+        False
+        """
         return self.value(name) == "On"
 
     def is_ok(self):
+        """Devuelve True si la propiedad está en estado "Ok".
+
+        El estado "Ok" indica que la última operación se completó
+        correctamente. "Busy" significa que está procesando, "Alert"
+        indica error, e "Idle" es inactivo.
+
+        Returns
+        -------
+        bool
+            True si el estado es "Ok".
+
+        Examples
+        --------
+        >>> prop = Property("dev", "PROP", "number", {"state": "Ok"})
+        >>> prop.is_ok()
+        True
+        >>> prop.state = "Busy"
+        >>> prop.is_ok()
+        False
+        """
         return self.state == STATE_OK
 
 
 class _MessageParser:
-    """Convierte el flujo TCP (XML concatenados) en mensajes (dict).
+    """Parser incremental de mensajes INDI (XML concatenados en TCP).
 
-    En lugar de mantener un parser expat incremental entre trozos (cuyo
-    offset interno no es fiable cuando un documento queda partido entre
-    varios recv()), se detecta el límite de cada documento raíz con un
-    escaneo del buffer y cada documento se parsea con un parser expat
-    nuevo y final=True.
+    El servidor INDI envía múltiples documentos XML concatenados en el
+    mismo socket TCP. Cada documento es una raíz XML completa (ej:
+    ``<defNumberVector>...</defNumberVector>``).
+
+    El problema es que los documentos pueden llegar partidos entre
+    varios ``recv()``. Este parser resuelve esto escaneando el buffer
+    para encontrar los límites de cada documento raíz, y parseando
+    cada documento completo con un parser expat nuevo y ``final=True``.
+
+    **Algoritmo:**
+
+    1. Acumula datos en ``_buf``.
+    2. Escanea ``_buf`` buscando el cierre de la raíz XML (depth=0).
+    3. Extrae el documento completo y lo parsea con expat.
+    4. Emite el mensaje procesado a ``_on_message``.
+    5. Repite hasta que no haya documentos completos en el buffer.
+
+    Parameters
+    ----------
+    on_message : callable
+        Callback que recibe cada mensaje parseado como un dict con:
+        - ``name``: nombre del tag raíz (ej: "defNumberVector").
+        - ``attrs``: dict de atributos XML.
+        - ``children``: lista de tags hijos parseados.
+
+    Notes
+    -----
+    Se ignora el contenido de comentarios XML (``<!-- -->``), CDATA
+    (``<![CDATA[...]]>``), instrucciones de proceso (``<?...?>``) y
+    doctypes (``<!DOCTYPE>``).
+
+    Examples
+    --------
+    >>> def on_msg(msg):
+    ...     print(msg["name"], msg["attrs"])
+    >>> parser = _MessageParser(on_msg)
+    >>> parser.feed(b'<defNumberVector device="CCD" name="EXPOSURE">')
+    >>> parser.feed(b'<oneNumber name="VALUE">0.5</oneNumber>')
+    >>> parser.feed(b'</defNumberVector>')
+    defNumberVector {'device': 'CCD', 'name': 'EXPOSURE'}
     """
 
     def __init__(self, on_message):
         self._on_message = on_message
         self._buf = b""
 
-    # --------------------------------------------------------- escaneo
-
     def _skip_tag(self, buf, i):
-        """Salta un tag de apertura/cierre que empieza en `i` (tras '<[//]').
-        Devuelve la posición tras '>' o -1 si el tag está incompleto."""
+        """Salta un tag XML que empieza en ``i`` (tras '<' o '</').
+
+        Parameters
+        ----------
+        buf : bytes
+            Buffer completo.
+        i : int
+            Posición inicial (después de '<' o '</').
+
+        Returns
+        -------
+        int
+            Posición después del '>', o -1 si el tag está incompleto.
+        """
         n = len(buf)
         quote = None
         while i < n:
@@ -118,8 +442,14 @@ class _MessageParser:
         return -1
 
     def _scan_end(self):
-        """Posición (exclusiva) del fin del primer documento raíz en _buf,
-        o -1 si el documento aún está incompleto."""
+        """Posición del fin del primer documento raíz en ``_buf``.
+
+        Returns
+        -------
+        int
+            Posición (exclusiva) del fin del documento raíz, o -1 si
+            el documento aún está incompleto.
+        """
         buf = self._buf
         n = len(buf)
         i = 0
@@ -140,13 +470,13 @@ class _MessageParser:
                     return -1
                 i = j + 3
                 continue
-            if buf[i:i + 2] == b"<?":  # instrucción de proceso
+            if buf[i:i + 2] == b"<?":
                 j = buf.find(b"?>", i + 2)
                 if j < 0:
                     return -1
                 i = j + 2
                 continue
-            if buf[i:i + 2] == b"<!":  # doctype
+            if buf[i:i + 2] == b"<!":
                 j = buf.find(b">", i + 2)
                 if j < 0:
                     return -1
@@ -159,7 +489,7 @@ class _MessageParser:
             if closing:
                 depth -= 1
                 if depth == 0:
-                    return end  # el documento raíz terminó
+                    return end
             elif end >= 2 and buf[end - 2] == 0x2F:  # autocierre "<x/>"
                 if depth == 0:
                     return end
@@ -168,10 +498,14 @@ class _MessageParser:
             i = end
         return -1
 
-    # --------------------------------------------------------- emisión
-
     def _parse_doc(self, doc):
-        """Parsea un documento XML completo y emite el mensaje raíz."""
+        """Parsea un documento XML completo y emite el mensaje raíz.
+
+        Parameters
+        ----------
+        doc : bytes
+            Documento XML completo (sin partidos).
+        """
         root = {}
         stack = []
         p = expat.ParserCreate()
@@ -208,6 +542,25 @@ class _MessageParser:
                 logger.exception("Error al procesar mensaje INDI")
 
     def feed(self, data):
+        """Alimenta el parser con datos del socket.
+
+        Acumula los datos en el buffer interno y procesa todos los
+        documentos completos que se puedan extraer. Los datos
+        incompletos se quedan en el buffer para el siguiente ``feed()``.
+
+        Parameters
+        ----------
+        data : bytes
+            Datos del socket TCP. Puede ser cualquier tamaño.
+
+        Examples
+        --------
+        >>> parser = _MessageParser(callback)
+        >>> parser.feed(b'<defNumberVector device="CCD" name="EXP">')
+        #.buffer interno tiene datos incompletos, espera más
+        >>> parser.feed(b'<oneNumber name="V">1.0</oneNumber></defNumberVector>')
+        # Se parsea el documento completo y se emite
+        """
         if not data:
             return
         self._buf += data
@@ -221,7 +574,56 @@ class _MessageParser:
 
 
 class INDIClient:
-    """Cliente INDI conectado en segundo plano con reconexión automática."""
+    """Cliente INDI conectado en segundo plano con reconexión automática.
+
+    Gestiona la conexión TCP al servidor INDI, parsea los mensajes
+    recibidos, mantiene un almacén actualizado de dispositivos y
+    propiedades, y permite enviar comandos.
+
+    Características principales:
+
+    - **Reconexión automática**: si se pierde la conexión, intenta
+      reconectar después de ``reconnect_delay`` segundos.
+    - **Thread-safe**: el almacén de propiedades se accede con un
+      ``RLock`` para seguridad de hilos.
+    - **Listeners**: permite registrar callbacks que se ejecutan cuando
+      cambia una propiedad o llega un mensaje del driver.
+    - **BLOB handling**: los datos binarios (imágenes) se decodifican
+      automáticamente de base64 a bytes.
+
+    Parameters
+    ----------
+    host : str, optional
+        Dirección del servidor INDI. Por defecto ``config.INDI_HOST``.
+    port : int, optional
+        Puerto TCP del servidor. Por defecto ``config.INDI_PORT``.
+    connect_timeout : float, optional
+        Timeout de conexión en segundos. Por defecto ``config.INDI_CONNECT_TIMEOUT``.
+    reconnect_delay : float, optional
+        Pausa entre reconexiones en segundos. Por defecto ``config.INDI_RECONNECT_DELAY``.
+
+    Attributes
+    ----------
+    devices : dict
+        Almacén de dispositivos y propiedades. Estructura::
+
+            {device_name: {prop_name: Property}}
+    messages : dict
+        Último mensaje de texto de cada dispositivo.
+    connected : bool
+        True si hay conexión activa al servidor INDI.
+    last_error : str
+        Último error de conexión (cadena vacía si no hay error).
+
+    Examples
+    --------
+    >>> client = INDIClient()
+    >>> client.start()
+    >>> # Esperar a que el servidor tenga dispositivos
+    >>> client.wait_property("CCD Simulator", "CONNECTION", timeout=10.0)
+    >>> prop = client.get_property("CCD Simulator", "CCD_EXPOSURE")
+    >>> client.stop()
+    """
 
     def __init__(self, host=None, port=None, connect_timeout=None, reconnect_delay=None):
         self.host = host or config.INDI_HOST
@@ -232,13 +634,13 @@ class INDIClient:
 
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
-        self.devices = {}    # device -> {propname: Property}
-        self.messages = {}   # device -> último mensaje de texto del driver
+        self.devices = {}
+        self.messages = {}
 
         self.connected = False
         self.last_error = ""
-        self._property_listeners = []  # callables(device, prop)
-        self._message_listeners = []   # callables(device, text)
+        self._property_listeners = []
+        self._message_listeners = []
 
         self._sock = None
         self._parser = None
@@ -249,6 +651,23 @@ class INDIClient:
     # ----------------------------------------------------------- arranque
 
     def start(self):
+        """Inicia el cliente en un daemon thread.
+
+        El thread ejecuta ``_run()`` que gestiona la conexión, el loop
+        de lectura y la reconexión automática. El thread se marca como
+        daemon para que no bloquee la salida de la aplicación.
+
+        Returns
+        -------
+        INDIClient
+            Self, para permitir encadenamiento: ``client = INDIClient().start()``
+
+        Examples
+        --------
+        >>> client = INDIClient().start()
+        >>> # El cliente está conectándose en segundo plano
+        >>> client.stop()
+        """
         if self._thread and self._thread.is_alive():
             return self
         self._stop.clear()
@@ -257,12 +676,50 @@ class INDIClient:
         return self
 
     def add_property_listener(self, callback):
+        """Registra un callback que se ejecuta cuando cambia una propiedad.
+
+        Parameters
+        ----------
+        callback : callable
+            Función con firma ``callback(device: str, prop: Property)``.
+            Se llama después de cada ``set*Vector`` o ``def*Vector``.
+
+        Examples
+        --------
+        >>> def on_change(device, prop):
+        ...     print(f"Propiedad cambiada: {device}/{prop.name}")
+        >>> client.add_property_listener(on_change)
+        """
         self._property_listeners.append(callback)
 
     def add_message_listener(self, callback):
+        """Registra un callback que se ejecuta cuando llega un mensaje del driver.
+
+        Parameters
+        ----------
+        callback : callable
+            Función con firma ``callback(device: str, text: str)``.
+
+        Examples
+        --------
+        >>> def on_msg(device, text):
+        ...     print(f"Driver[{device}]: {text}")
+        >>> client.add_message_listener(on_msg)
+        """
         self._message_listeners.append(callback)
 
     def stop(self):
+        """Detiene el cliente y cierra la conexión.
+
+        Señala al thread de background que se detenga, cierra el socket
+        y espera a que el thread termine (máximo 2 segundos).
+
+        Examples
+        --------
+        >>> client = INDIClient().start()
+        >>> # ... usar el cliente ...
+        >>> client.stop()
+        """
         self._stop.set()
         with self._lock:
             sock = self._sock
@@ -278,6 +735,15 @@ class INDIClient:
     # ------------------------------------------------------------- bucle
 
     def _run(self):
+        """Loop principal del cliente: conecta, lee y reconecta.
+
+        Se ejecuta en el daemon thread. En cada iteración:
+        1. Intenta conectar al servidor INDI.
+        2. Si falla, espera ``reconnect_delay`` segundos y reintenta.
+        3. Si conecta, entra en ``_read_loop()``.
+        4. Cuando ``_read_loop()`` termina (desconexión o error),
+           cierra la conexión y repite desde el paso 1.
+        """
         while not self._stop.is_set():
             try:
                 self._connect()
@@ -292,6 +758,19 @@ class INDIClient:
             self._disconnect()
 
     def _connect(self):
+        """Establece la conexión TCP al servidor INDI.
+
+        Crea un socket TCP con timeout, envía ``<getProperties>`` para
+        solicitar el estado actual de todos los dispositivos, y crea
+        un nuevo parser de mensajes.
+
+        Raises
+        ------
+        OSError
+            Si no se puede establecer la conexión TCP.
+        INDIError
+            Si ocurre un error durante el handshake inicial.
+        """
         sock = socket.create_connection((self.host, self.port),
                                         timeout=self.connect_timeout)
         sock.settimeout(10.0)
@@ -304,6 +783,16 @@ class INDIClient:
         self._send_raw(b'<getProperties version="1.7"/>')
 
     def _read_loop(self):
+        """Loop de lectura del socket TCP.
+
+        Recibe datos del servidor INDI, los alimenta al parser y
+        detecta condiciones de timeout:
+
+        - **Sin actividad**: si no se reciben datos en 60 segundos,
+          se reconecta (el servidor puede haber caído silenciosamente).
+        - **Sin mensajes**: si llegan datos pero el parser no emite
+          mensajes durante 60 segundos, se reconecta (posible atasco).
+        """
         while not self._stop.is_set():
             try:
                 data = self._sock.recv(65536)
@@ -318,11 +807,11 @@ class INDIClient:
                 break
             self._parser.feed(data)
             if time.time() - self._last_activity > 60:
-                # llegan datos pero el parser no emite mensajes: atascado
                 logger.warning("INDI sin mensajes procesados durante 60s; reconectando")
                 break
 
     def _disconnect(self):
+        """Cierra la conexión TCP y espera antes de reconectar."""
         with self._lock:
             self.connected = False
             sock, self._sock = self._sock, None
@@ -335,12 +824,27 @@ class INDIClient:
         self._sleep_reconnect()
 
     def _sleep_reconnect(self):
+        """Espera el tiempo de reconexión (interrumpible por ``_stop``)."""
         if not self._stop.is_set():
             self._stop.wait(self.reconnect_delay)
 
     # --------------------------------------------------------- recepción
 
     def _handle_message(self, msg):
+        """Procesa un mensaje INDI recibido del servidor.
+
+        Despacha el mensaje según su tipo:
+
+        - ``message``: mensaje de texto del driver (info/error).
+        - ``delProperty``: eliminación de una propiedad.
+        - ``def*Vector`` / ``set*Vector``: definición o actualización
+          de una propiedad (todos los tipos: number, switch, text, blob).
+
+        Parameters
+        ----------
+        msg : dict
+            Mensaje parseado con ``name``, ``attrs`` y ``children``.
+        """
         self._last_activity = time.time()
         root = msg["name"]
         attrs = msg["attrs"]
@@ -354,11 +858,22 @@ class INDIClient:
         if kind is not None:
             self._handle_vector(kind, msg)
             return
-        # Loguear mensajes INDI no reconocidos
         logger.debug("INDI msg desconocido: <%s> %s", root, " ".join(
             '%s="%s"' % (k, v) for k, v in attrs.items()))
 
     def _handle_vector(self, kind, msg):
+        """Procesa un mensaje ``def*Vector`` o ``set*Vector``.
+
+        Actualiza o crea la propiedad en el almacén ``devices`` y
+        notifica a los listeners registrados.
+
+        Parameters
+        ----------
+        kind : str
+            Tipo de propiedad: "number", "switch", "text" o "blob".
+        msg : dict
+            Mensaje XML parseado.
+        """
         attrs = msg["attrs"]
         device = attrs.get("device", "")
         name = attrs.get("name", "")
@@ -409,6 +924,23 @@ class INDIClient:
 
     @staticmethod
     def _coerce(kind, child):
+        """Convierte el texto XML de un elemento al tipo Python correspondiente.
+
+        Parameters
+        ----------
+        kind : str
+            Tipo de propiedad: "number", "switch", "text" o "blob".
+        child : dict
+            Tag hijo parseado con ``text`` y ``attrs``.
+
+        Returns
+        -------
+        any
+            - number: float (ej: 0.1). Si el texto no es válido, devuelve 0.0.
+            - switch: str "On" o "Off". Si el texto está vacío, devuelve "Off".
+            - text: str tal cual.
+            - blob: bytes decodificados de base64. Si falla, devuelve b"".
+        """
         text = child["text"].strip()
         if kind == "number":
             try:
@@ -431,6 +963,14 @@ class INDIClient:
         return text
 
     def _handle_del(self, attrs):
+        """Elimina una propiedad o dispositivo del almacén.
+
+        Parameters
+        ----------
+        attrs : dict
+            Atributos del mensaje ``delProperty``. Si ``name`` es "*"
+            o está vacío, se elimina todo el dispositivo.
+        """
         device = attrs.get("device", "")
         name = attrs.get("name", "*")
         with self._cond:
@@ -444,6 +984,16 @@ class INDIClient:
             self._cond.notify_all()
 
     def _handle_driver_message(self, attrs):
+        """Procesa un mensaje de texto del driver INDI.
+
+        Los drivers envían mensajes informativos (ej: "Exposición
+        completada") o de error (ej: "Timeout esperando frame").
+
+        Parameters
+        ----------
+        attrs : dict
+            Atributos del mensaje ``<message>``.
+        """
         device = attrs.get("device", "")
         text = attrs.get("message", "")
         with self._lock:
@@ -458,19 +1008,86 @@ class INDIClient:
     # --------------------------------------------------------- consultas
 
     def get_property(self, device, name):
+        """Devuelve una propiedad del almacén, o None si no existe.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo (ej: "ZWO ASI294").
+        name : str
+            Nombre de la propiedad (ej: "CCD_EXPOSURE").
+
+        Returns
+        -------
+        Property or None
+            La propiedad solicitada, o None si no existe.
+
+        Examples
+        --------
+        >>> prop = client.get_property("CCD Simulator", "CCD_EXPOSURE")
+        >>> if prop:
+        ...     print(prop.value("CCD_EXPOSURE_VALUE"))
+        """
         with self._lock:
             dev = self.devices.get(device)
             return dev.get(name) if dev else None
 
     def list_devices(self):
+        """Lista todos los dispositivos conocidos.
+
+        Returns
+        -------
+        list[str]
+            Lista ordenada alfabéticamente con los nombres de los
+            dispositivos que tienen al menos una propiedad definida.
+
+        Examples
+        --------
+        >>> client.list_devices()
+        ['CCD Simulator', 'Telescope Simulator']
+        """
         with self._lock:
             return sorted(self.devices)
 
     def wait_property(self, device, name, state=None, timeout=None):
-        """Espera hasta que la propiedad exista (y opcionalmente tenga un estado).
+        """Espera a que exista una propiedad (y opcionalmente tenga un estado).
 
-        Devuelve la propiedad si coincide con el estado pedido, o None si
-        expira el timeout sin llegar al estado deseado.
+        Útil después de enviar un comando, para esperar a que el
+        servidor responda. Por ejemplo, después de ``set_switch`` para
+        ``CONNECTION``, se puede esperar a que el estado sea "Ok".
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+        name : str
+            Nombre de la propiedad.
+        state : str, optional
+            Estado deseado (ej: "Ok", "Busy"). Si es None, solo espera
+            a que la propiedad exista sin importar el estado.
+        timeout : float, optional
+            Tiempo máximo de espera en segundos. Por defecto
+            ``config.INDI_CONNECT_TIMEOUT``.
+
+        Returns
+        -------
+        Property or None
+            La propiedad si coincide con el estado pedido, o None si
+            expira el timeout. Si ``state`` es None y la propiedad
+            existe pero no tiene el estado pedido, devuelve la propiedad
+            de todas formas al expirar el timeout.
+
+        Notes
+        -----
+        Usa ``threading.Condition`` para no consumir CPU en la espera.
+
+        Examples
+        --------
+        >>> # Esperar a que la cámara esté conectada:
+        >>> prop = client.wait_property("CCD Simulator", "CONNECTION",
+        ...                             state="Ok", timeout=5.0)
+        >>> if prop is None:
+        ...     print("Timeout esperando conexión")
         """
         deadline = time.monotonic() + (timeout if timeout is not None
                                        else config.INDI_CONNECT_TIMEOUT)
@@ -487,6 +1104,24 @@ class INDIClient:
     # ------------------------------------------------------------ envío
 
     def _send_raw(self, data):
+        """Envía datos crudos al socket TCP del servidor INDI.
+
+        Parameters
+        ----------
+        data : bytes
+            Datos a enviar (típicamente XML codificado en bytes).
+
+        Raises
+        ------
+        INDIError
+            Si no hay conexión o si falla el envío.
+
+        Notes
+        -----
+        ``sendall()`` garantiza que todos los bytes se envían. Si el
+        socket se cierra durante el envío, se lanza OSError que se
+        convierte en INDIError.
+        """
         with self._lock:
             sock = self._sock
         if sock is None:
@@ -498,16 +1133,79 @@ class INDIClient:
             raise INDIError("Error al enviar al servidor INDI: %s" % exc) from exc
 
     def get_properties(self):
+        """Solicita al servidor que reenvíe todas las propiedades definidas.
+
+        Equivale a enviar ``<getProperties version="1.7"/>``. Útil
+        después de una reconexión para refrescar el almacén.
+
+        Examples
+        --------
+        >>> client.get_properties()
+        """
         self._send_raw(b'<getProperties version="1.7"/>')
 
     def enable_blob(self, device="*", name="*", mode="Also"):
+        """Habilita el envío de BLOBs para un dispositivo/propiedad.
+
+        Por defecto, el servidor INDI no envía datos binarios (BLOBs)
+        como imágenes JPEG o FITS. Hay que habilitarlos explícitamente
+        con ``enableBLOB`` para que el driver los transmita.
+
+        Parameters
+        ----------
+        device : str, optional
+            Nombre del dispositivo. Por defecto "*" (todos).
+        name : str, optional
+            Nombre de la propiedad BLOB. Por defecto "*" (todas).
+        mode : str, optional
+            Modo de habilitación. "Also" envía BLOBs además de los
+            valores normales. "Only" envía solo BLOBs. "Disabled"
+            desactiva el envío de BLOBs.
+
+        Notes
+        -----
+        Algunos drivers ignoran ``enableBLOB(*, *)`` y requieren
+        registrarse por el par exacto ``(device, name)``.
+
+        Examples
+        --------
+        >>> # Habilitar BLOBs de la cámara CCD:
+        >>> client.enable_blob("CCD Simulator", "CCD1", "Also")
+        """
         logger.info("INDI → enableBLOB: device=%s name=%s mode=%s", device, name, mode)
         self._send_raw(
             ('<enableBLOB device=%s name=%s>%s</enableBLOB>'
              % (quoteattr(device), quoteattr(name), escape(mode))).encode())
 
     def set_switch(self, device, name, values):
-        """values: dict {nombre: On/Off} o un nombre (str) que se pone a On."""
+        """Establece el valor de una propiedad switch (interruptores).
+
+        Las propiedades switch tienen elementos que pueden estar en
+        "On" o "Off". Se usan para controlar binarios: conectar/
+        desconectar, encender/apagar streaming, etc.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+        name : str
+            Nombre de la propiedad switch.
+        values : dict or str
+            Si es un dict, mapea nombre_elem -> On/Off (o True/False).
+            Si es un string, se interpreta como un solo elemento que
+            se pone a "On".
+
+        Examples
+        --------
+        >>> # Conectar la cámara:
+        >>> client.set_switch("CCD Simulator", "CONNECTION", "CONNECT")
+
+        >>> # Encender el streaming:
+        >>> client.set_switch("CCD Simulator", "CCD_VIDEO_STREAM", {"STREAM_ON": "On"})
+
+        >>> # Usar booleanos:
+        >>> client.set_switch("dev", "PROP", {"ELEM1": True, "ELEM2": False})
+        """
         if isinstance(values, str):
             values = {values: "On"}
         items = "".join(
@@ -521,6 +1219,31 @@ class INDIClient:
              % (quoteattr(device), quoteattr(name), items)).encode())
 
     def set_number(self, device, name, values):
+        """Establece el valor de una propiedad numérica.
+
+        Las propiedades numéricas contienen valores float. Se usan para
+        parámetros como exposición, gain, offset, coordenadas, etc.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+        name : str
+            Nombre de la propiedad numérica.
+        values : dict
+            Diccionario nombre_elem -> valor_numérico. Los valores se
+            convierten a float automáticamente.
+
+        Examples
+        --------
+        >>> # Establecer exposición a 2 segundos:
+        >>> client.set_number("CCD Simulator", "CCD_EXPOSURE",
+        ...                   {"CCD_EXPOSURE_VALUE": 2.0})
+
+        >>> # Establecer gain y offset:
+        >>> client.set_number("CCD Simulator", "CCD_GAIN",
+        ...                   {"GAIN": 100.0, "OFFSET": 50.0})
+        """
         items = "".join(
             '<oneNumber name=%s>%r</oneNumber>' % (quoteattr(n), float(v))
             for n, v in values.items())
@@ -531,6 +1254,23 @@ class INDIClient:
              % (quoteattr(device), quoteattr(name), items)).encode())
 
     def set_text(self, device, name, values):
+        """Establece el valor de una propiedad de texto.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+        name : str
+            Nombre de la propiedad de texto.
+        values : dict
+            Diccionario nombre_elem -> texto. Los valores se convierten
+            a string con ``str()`` y se escapan para XML.
+
+        Examples
+        --------
+        >>> client.set_text("CCD Simulator", "CCD_NAME",
+        ...                 {"DEVICE_NAME": "Mi Cámara"})
+        """
         items = "".join(
             '<oneText name=%s>%s</oneText>' % (quoteattr(n), escape(str(v)))
             for n, v in values.items())
@@ -541,6 +1281,24 @@ class INDIClient:
              % (quoteattr(device), quoteattr(name), items)).encode())
 
     def set_blob(self, device, name, values):
+        """Envía datos BLOB al servidor (imágenes, archivos).
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+        name : str
+            Nombre de la propiedad BLOB.
+        values : dict
+            Diccionario nombre_elem -> bytes. Los bytes se codifican
+            a base64 automáticamente.
+
+        Notes
+        -----
+        Este método se raramente usado directamente. Los BLOBs de video
+        (imágenes JPEG) fluyen del servidor al cliente; este método es
+        para enviar datos al servidor (ej: upload de calibración).
+        """
         items = "".join(
             '<oneBLOB name=%s size="%d">%s</oneBLOB>' % (
                 quoteattr(n), len(v), base64.b64encode(v).decode())

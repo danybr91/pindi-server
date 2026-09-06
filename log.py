@@ -1,3 +1,29 @@
+"""Sistema de logging de Pi-Telescope.
+
+Proporciona logging estructurado a tres destinos simultáneos:
+
+1. **Consola** (stdout): para depuración en tiempo real.
+2. **Fichero pi-telescope.log**: persiste entre reinicios de la aplicación.
+   Se rota automáticamente cuando alcanza 2 MB (máximo 3 copias).
+3. **Buffer en memoria**: almacena las últimas ~2 MB de logs para que el
+   panel web pueda mostrarlos sin acceder al disco. Se borra al reiniciar.
+4. **Fichero web.log**: solo los logs de peticiones HTTP de Flask/Werkzeug.
+
+El formato de cada línea es::
+
+    2025-01-15 10:30:45 | INFO    | indi       | Conectado al servidor INDI en 127.0.0.1:7624
+
+Los componentes son: fecha | nivel | módulo (10 chars) | mensaje.
+
+Examples
+--------
+Para usar en cualquier módulo::
+
+    from log import get_logger
+    logger = get_logger("mi_modulo")
+    logger.info("Conectando cámara: %s", device_name)
+"""
+
 import collections
 import logging
 import os
@@ -5,18 +31,63 @@ import threading
 from logging.handlers import RotatingFileHandler
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+"""str: Directorio donde se almacenan los ficheros de log."""
+
 LOG_FILE = os.path.join(LOG_DIR, "pi-telescope.log")
+"""str: Ruta completa del fichero principal de logs."""
+
 WEB_LOG_FILE = os.path.join(LOG_DIR, "web.log")
+"""str: Ruta completa del fichero de logs HTTP (Flask/Werkzeug)."""
+
 MAX_BYTES = 2 * 1024 * 1024
+"""int: Tamaño máximo del fichero de log en bytes (2 MB) antes de rotar."""
+
 BACKUP_COUNT = 3
+"""int: Número de copias de seguridad al rotar el fichero de log."""
 
 _FMT = "%(asctime)s | %(levelname)-7s | %(name)-10s | %(message)s"
+"""str: Formato de las líneas de log.
+
+Componentes: fecha-hora | nivel (7 chars) | nombre módulo (10 chars) | mensaje.
+"""
 
 _configured = False
+"""bool: Flag global para evitar configurar el logger más de una vez."""
 
 
 class _MemoryHandler(logging.Handler):
-    """Almacena líneas formateadas en un deque con tamaño máximo en bytes."""
+    """Handler de logging que almacena líneas en memoria (deque con límite de bytes).
+
+    Es un buffer circular que guarda las últimas líneas de log para que el
+    panel web pueda consultarlas sin acceder al disco. Cuando el buffer
+    alcanza ``max_bytes``, se eliminan las líneas más antiguas.
+
+    Se usa internamente por ``log.setup()`` y NO debería instanciarse
+    directamente.
+
+    Parameters
+    ----------
+    max_bytes : int, optional
+        Tamaño máximo del buffer en bytes. Por defecto 2 MB (MAX_BYTES).
+        Si se supera, se eliminan las líneas más antiguas.
+
+    Attributes
+    ----------
+    _lines : collections.deque
+        Buffer circular de líneas formateadas.
+    _size : int
+        Tamaño actual del buffer en bytes.
+    _lock : threading.Lock
+        Lock para acceso seguro desde múltiples hilos.
+
+    Examples
+    --------
+    >>> handler = _MemoryHandler(max_bytes=1024)
+    >>> handler.emit(record)  # agrega una línea
+    >>> handler.get_lines(10)  # devuelve las últimas 10 líneas
+    '...'
+    >>> handler.clear()  # vacía el buffer
+    """
 
     def __init__(self, max_bytes=MAX_BYTES):
         super().__init__()
@@ -26,6 +97,28 @@ class _MemoryHandler(logging.Handler):
         self._lock = threading.Lock()
 
     def emit(self, record):
+        """Procesa un registro de log y lo agrega al buffer.
+
+        Formatea el registro con el formato configurado, lo agrega al
+        buffer y elimina las líneas más antiguas si se supera el límite
+        de bytes. Los errores de codificación se ignoran silenciosamente.
+
+        Parameters
+        ----------
+        record : logging.LogRecord
+            Registro de log a procesar. Viene del sistema de logging
+            estándar de Python.
+
+        Examples
+        --------
+        >>> import logging
+        >>> record = logging.LogRecord(
+        ...     name="test", level=logging.INFO, pathname="test.py",
+        ...     lineno=1, msg="Hola", args=(), exc_info=None)
+        >>> handler.emit(record)
+        >>> handler.get_lines(1)
+        '... | INFO    | test      | Hola\\n'
+        """
         try:
             line = self.format(record) + "\n"
             with self._lock:
@@ -38,25 +131,84 @@ class _MemoryHandler(logging.Handler):
             pass
 
     def get_lines(self, n=500):
+        """Devuelve las últimas N líneas del buffer.
+
+        Parameters
+        ----------
+        n : int, optional
+            Número máximo de líneas a devolver. Por defecto 500.
+
+        Returns
+        -------
+        str
+            Las últimas ``n`` líneas concatenadas. Si el buffer está vacío,
+            devuelve una cadena vacía.
+
+        Examples
+        --------
+        >>> handler = _MemoryHandler()
+        >>> handler.get_lines(100)
+        ''
+        """
         with self._lock:
             lines = list(self._lines)
         return "".join(lines[-n:])
 
     def clear(self):
+        """Vacía el buffer de logs.
+
+        Se usa cuando el usuario hace clic en "Limpiar" en el panel web.
+        El buffer se reinicia pero el fichero en disco NO se borra.
+
+        Examples
+        --------
+        >>> handler = _MemoryHandler()
+        >>> handler.emit(record)  # agregar algo
+        >>> handler.clear()
+        >>> handler.get_lines()
+        ''
+        """
         with self._lock:
             self._lines.clear()
             self._size = 0
 
 
 _memory_handler = _MemoryHandler()
+"""_MemoryHandler: Instancia global del handler de memoria.
+
+Se configura una vez en ``setup()`` y se usa para todos los módulos.
+"""
 
 
 def setup(level=logging.INFO):
-    """Configura el logger raíz con tres destinos:
-      - consola (solo lógica/INDI)
-      - pi-telescope.log en disco (persiste entre instancias)
-      - web.log en disco (werkzeug/Flask HTTP)
-      - buffer en memoria (para el panel web, se borra al arrancar)
+    """Configura el sistema de logging de la aplicación.
+
+    Debe llamarse una sola vez al inicio de la aplicación (antes de crear
+    loggers). Configura cuatro destinos simultáneos:
+
+    1. **Consola** (StreamHandler): logs en tiempo real en la terminal.
+    2. **Fichero pi-telescope.log** (RotatingFileHandler): logs persistentes
+       que se rota cada 2 MB (máximo 3 copias).
+    3. **Buffer en memoria** (_MemoryHandler): para el panel web.
+    4. **Fichero web.log** (RotatingFileHandler): solo logs HTTP de Flask.
+
+    Los logs de werkzeug/Flask se separan en web.log para no mezclarlos
+    con la lógica de control de instrumentos.
+
+    Parameters
+    ----------
+    level : int, optional
+        Nivel de logging mínimo. Por defecto logging.INFO.
+        Opciones: logging.DEBUG, logging.INFO, logging.WARNING,
+        logging.ERROR, logging.CRITICAL.
+
+    Examples
+    --------
+    >>> # Usado internamente por app.py al iniciar:
+    >>> setup()  # configura todo con valores por defecto
+
+    >>> # Para depuración verbose:
+    >>> setup(level=logging.DEBUG)
     """
     global _configured
     if _configured:
@@ -72,23 +224,19 @@ def setup(level=logging.INFO):
     root = logging.getLogger()
     root.setLevel(level)
 
-    # 1. Consola — solo lógica
     stream_handler = logging.StreamHandler()
     stream_handler.setFormatter(formatter)
     root.addHandler(stream_handler)
 
-    # 2. Fichero pi-telescope.log — solo lógica (persiste entre instancias)
     file_handler = RotatingFileHandler(
         LOG_FILE, maxBytes=MAX_BYTES, backupCount=BACKUP_COUNT, encoding="utf-8"
     )
     file_handler.setFormatter(formatter)
     root.addHandler(file_handler)
 
-    # 3. Buffer en memoria — solo lógica (para el panel web, se borra al arrancar)
     _memory_handler.setFormatter(formatter)
     root.addHandler(_memory_handler)
 
-    # 4. Fichero web.log — solo werkzeug/Flask HTTP (persiste entre instancias)
     web_handler = RotatingFileHandler(
         WEB_LOG_FILE, maxBytes=MAX_BYTES, backupCount=BACKUP_COUNT, encoding="utf-8"
     )
@@ -100,14 +248,72 @@ def setup(level=logging.INFO):
 
 
 def get_logger(name):
+    """Devuelve un logger con el nombre dado.
+
+    Es un wrapper sobre ``logging.getLogger()`` estándar de Python.
+    Los logs pasan por los handlers configurados en ``setup()``.
+
+    Parameters
+    ----------
+    name : str
+        Nombre del módulo o componente. Se muestra en la columna de
+        módulo del formato de log (recortado a 10 caracteres).
+
+    Returns
+    -------
+    logging.Logger
+        Logger configurado y listo para usar.
+
+    Examples
+    --------
+    >>> logger = get_logger("camera")
+    >>> logger.info("Cámara conectada: %s", "ZWO ASI294")
+    2025-01-15 10:30:45 | INFO    | camera     | Cámara conectada: ZWO ASI294
+
+    >>> logger = get_logger("telescope")
+    >>> logger.debug("Posición: RA=%s DEC=%s", "12:30:00", "+45:00:00")
+    """
     return logging.getLogger(name)
 
 
 def read_tail(lines=500):
-    """Devuelve las últimas `lines` líneas del buffer en memoria."""
+    """Devuelve las últimas N líneas del buffer en memoria.
+
+    Se usa por el endpoint ``/api/logs`` para mostrar los logs en el
+    panel web. El buffer se borra al reiniciar la aplicación, por lo
+    que no contiene logs históricos.
+
+    Parameters
+    ----------
+    lines : int, optional
+        Número máximo de líneas a devolver. Por defecto 500.
+
+    Returns
+    -------
+    str
+        Las últimas ``lines`` líneas del buffer, concatenadas.
+        Cada línea termina con \\n.
+
+    Examples
+    --------
+    >>> read_tail(5)  # últimas 5 líneas
+    '2025-01-15 10:30:45 | INFO    | camera     | Conectada\\n...'
+
+    >>> read_tail(1)  # solo la última línea
+    '...'
+    """
     return _memory_handler.get_lines(lines)
 
 
 def clear_buffer():
-    """Borra el buffer en memoria (para el botón 'Limpiar' del panel web)."""
+    """Vacía el buffer de logs en memoria.
+
+    Se llama desde el endpoint ``/api/logs/clear`` cuando el usuario
+    pulsa "Limpiar" en el panel web. NO borra los ficheros de log
+    en disco.
+
+    Examples
+    --------
+    >>> clear_buffer()  # el panel web mostrará logs vacíos
+    """
     _memory_handler.clear()
