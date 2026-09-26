@@ -174,6 +174,20 @@ simulador usa "GAIN" pero otros drivers usan "CCD_GAIN_VALUE". Si el
 elemento preferido no existe, se usa el primero de la propiedad.
 """
 
+_CAM_KEYWORDS = ("ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2")
+"""tuple: Fragmentos de nombre de drivers de cámara conocidos."""
+
+
+def has_camera_props(prop_names):
+    """True si un conjunto de propiedades INDI corresponde a una cámara."""
+    return "CCD1" in prop_names or CCD_EXPOSURE in prop_names
+
+
+def looks_like_camera(name):
+    """True si el nombre del dispositivo parece el de una cámara."""
+    lower = name.lower()
+    return any(k in lower for k in _CAM_KEYWORDS)
+
 
 def _is_video_format(fmt):
     """True si el ``format`` de un BLOB ``CCD1`` es un frame de video.
@@ -328,15 +342,11 @@ class CameraController:
         devices = self.indi.list_devices()
         logger.debug("Cámara detectando entre: %s", devices)
         for name in devices:
-            props = self.indi.devices.get(name, {})
-            prop_names = set(props.keys())
-            if "CCD1" in prop_names or "CCD_EXPOSURE" in prop_names:
+            if has_camera_props(self.indi.properties(name)):
                 logger.info("Cámara auto-detectada (propiedades): %s", name)
                 return name
-        _CAM_KEYWORDS = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
         for name in devices:
-            lower = name.lower()
-            if any(k in lower for k in _CAM_KEYWORDS):
+            if looks_like_camera(name):
                 logger.info("Cámara auto-detectada (nombre): %s", name)
                 return name
         return None

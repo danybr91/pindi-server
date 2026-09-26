@@ -181,6 +181,8 @@ def main():
     assert ("switch", dev, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent
     assert indi.props[dev]["CONNECTION"].switch("DISCONNECT")
 
+    # --- auto-detección por propiedades ---------------------------------------
+    assert tel.detect_device() == dev
 
     print("OK: todos los tests del telescopio (INDI)")
 

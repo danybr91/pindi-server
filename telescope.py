@@ -216,6 +216,21 @@ _MOTION_STD = {"north": "MOTION_NORTH", "south": "MOTION_SOUTH",
 _MOTION_ELEMS = (MOTION_NS, MOTION_WE)
 """tuple: Propiedades de movimiento (para iterar al parar todos)."""
 
+_TEL_KEYWORDS = ("telescope", "mount", "celestron", "eqmod", "skywatcher",
+                 "losmandy", "ioptron", "gemini")
+"""tuple: Fragmentos de nombre de drivers de montura conocidos."""
+
+
+def has_telescope_props(prop_names):
+    """True si un conjunto de propiedades INDI corresponde a una montura."""
+    return EQUATORIAL in prop_names or MOTION_NS in prop_names
+
+
+def looks_like_telescope(name):
+    """True si el nombre del dispositivo parece el de una montura."""
+    lower = name.lower()
+    return any(k in lower for k in _TEL_KEYWORDS)
+
 
 def _motion_elem(prop, direction):
     """Resuelve el elemento de movimiento para una dirección.
@@ -394,15 +409,11 @@ class TelescopeController:
         devices = self.indi.list_devices()
         logger.debug("Telescopio detectando entre: %s", devices)
         for name in devices:
-            props = self.indi.devices.get(name, {})
-            prop_names = set(props.keys())
-            if "EQUATORIAL_EOD_COORD" in prop_names or "TELESCOPE_MOTION_NS" in prop_names:
+            if has_telescope_props(self.indi.properties(name)):
                 logger.info("Telescopio auto-detectado (propiedades): %s", name)
                 return name
-        _TEL_KEYWORDS = {"telescope", "mount", "celestron", "eqmod", "skywatcher", "losmandy", "ioptron", "gemini"}
         for name in devices:
-            lower = name.lower()
-            if any(k in lower for k in _TEL_KEYWORDS):
+            if looks_like_telescope(name):
                 logger.info("Telescopio auto-detectado (nombre): %s", name)
                 return name
         return None
@@ -423,8 +434,7 @@ class TelescopeController:
         >>> tel.device
         'EQMod Mount'
         """
-        was_connected = self.connected
-        if was_connected:
+        if self.connected:
             self.disconnect()
         self.device = device
         self.connected = False
@@ -719,7 +729,7 @@ class TelescopeController:
         >>> tel.tracking(False)  # desactivar seguimiento
         """
         logger.info("Telescopio: tracking → %s", "ON" if on else "OFF")
-        prop = self._require(TRACKING)
+        self._require(TRACKING)
         self.indi.set_switch(self.device, TRACKING, TRACK_ON_ELEM if on else TRACK_OFF_ELEM)
 
     def tracking_state(self):
@@ -808,37 +818,3 @@ class TelescopeController:
             "tracking": self.tracking_state(),
             "last_error": self.last_error,
         }
-
-    def set_property(self, prop_name, values):
-        """Establece una propiedad de la montura por nombre.
-
-        Parameters
-        ----------
-        prop_name : str
-            Nombre de la propiedad INDI.
-        values : dict
-            Diccionario nombre_elem -> valor.
-
-        Raises
-        ------
-        TelescopeError
-            Si la propiedad no existe o el tipo no es soportado.
-
-        Examples
-        --------
-        >>> tel.set_property("EQUATORIAL_EOD_COORD", {"RA": 6.0, "DEC": 20.0})
-        """
-        prop = self.indi.get_property(self.device, prop_name)
-        if prop is None:
-            raise TelescopeError("Propiedad desconocida: %s" % prop_name)
-        if not isinstance(values, dict):
-            raise TelescopeError("values debe ser un dict")
-        if prop.kind == "number":
-            self.indi.set_number(self.device, prop_name,
-                                 {k: float(v) for k, v in values.items()})
-        elif prop.kind == "switch":
-            self.indi.set_switch(self.device, prop_name, values)
-        elif prop.kind == "text":
-            self.indi.set_text(self.device, prop_name, values)
-        else:
-            raise TelescopeError("Tipo de propiedad no soportado: %s" % prop.kind)

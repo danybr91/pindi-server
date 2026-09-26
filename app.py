@@ -34,18 +34,19 @@ de Flask. Para señales SIGTERM en Docker, el PID 1 debe capturarlas
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 
+import logging
 import os
 import signal
 import threading
 import time
-import logging
 
 import camera
 import config
 import log
 from indi import INDIClient
 from recording import RecordingManager
-from telescope import TelescopeController, TelescopeError
+from telescope import (TelescopeController, TelescopeError, has_telescope_props,
+                       looks_like_telescope)
 
 log.setup()
 logger = log.get_logger("app")
@@ -84,10 +85,8 @@ def _auto_detect_devices():
     deadline2 = time.monotonic() + 15
     while time.monotonic() < deadline2:
         devices = indi.list_devices()
-        all_ready = all(
-            "DRIVER_INFO" in indi.devices.get(d, {})
-            for d in devices
-        ) and len(devices) > 0
+        all_ready = devices and all(
+            "DRIVER_INFO" in indi.properties(d) for d in devices)
         if all_ready:
             break
         time.sleep(0.3)
@@ -178,16 +177,15 @@ def _handle_exception(e):
 
 # ------------------------------------------------------------------- INDI
 
-def _prop_to_dict(prop, with_blob=False):
+def _prop_to_dict(prop):
     """Serializa una propiedad INDI a un diccionario JSON-friendly.
+
+    Los BLOBs se describen (tamaño y formato) pero no se incluyen.
 
     Parameters
     ----------
     prop : Property
         Propiedad INDI a serializar.
-    with_blob : bool, optional
-        Si es True, incluye los datos del BLOB codificados en latin1.
-        Por defecto False (los BLOBs son pesados).
 
     Returns
     -------
@@ -209,7 +207,6 @@ def _prop_to_dict(prop, with_blob=False):
                 "size": len(value),
                 "format": elem.attrs.get("format", ""),
                 "label": elem.label,
-                **({"_data": value.decode("latin1")} if with_blob else {}),
             }
         else:
             elements[name] = {"type": prop.kind, "value": value, "label": elem.label}
@@ -237,12 +234,10 @@ def api_devices():
     --------
     GET /api/devices → {"ok": true, "data": {"connected": true, "devices": {"CCD Simulator": [...]}}}
     """
-    devices = {}
-    for device in indi.list_devices():
-        devices[device] = [
-            _prop_to_dict(prop)
-            for prop in indi.devices[device].values()
-        ]
+    devices = {
+        device: [_prop_to_dict(prop) for prop in indi.properties(device).values()]
+        for device in indi.list_devices()
+    }
     return _json_ok({
         "connected": indi.connected,
         "devices": devices,
@@ -335,20 +330,14 @@ def api_devices_available():
         ``{"cameras": [...], "telescopes": [...], "other": [...],
           "active_camera": str, "active_telescope": str}``
     """
-    _CAM_KW = {"ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2"}
-    _TEL_KW = {"telescope", "mount", "celestron", "eqmod", "skywatcher", "losmandy", "ioptron", "gemini"}
     cameras = []
     telescopes = []
     other = []
     for name in indi.list_devices():
-        props = indi.devices.get(name, {})
-        prop_names = set(props.keys())
-        lower = name.lower()
-        if ("CCD1" in prop_names or "CCD_EXPOSURE" in prop_names or
-                any(k in lower for k in _CAM_KW)):
+        props = indi.properties(name)
+        if camera.has_camera_props(props) or camera.looks_like_camera(name):
             cameras.append(name)
-        elif ("EQUATORIAL_EOD_COORD" in prop_names or "TELESCOPE_MOTION_NS" in prop_names or
-              any(k in lower for k in _TEL_KW)):
+        elif has_telescope_props(props) or looks_like_telescope(name):
             telescopes.append(name)
         else:
             other.append(name)
@@ -457,12 +446,12 @@ def api_camera_disconnect():
 
 @app.route("/api/camera/settings", methods=["POST"])
 def api_camera_settings():
-    """Establece ajustes de la cámara (exposición, gain, etc.).
+    """Establece varios ajustes de la cámara a la vez (exposición, gain, etc.).
 
     Body JSON (todos los campos son opcionales)
     -------------------------------------------
     exposure : float
-        Exposición para capturas (segundos).
+        Exposición para capturas (segundos). Se aplica al hacer la captura.
     stream_exposure : float
         Exposición por frame del streaming (segundos).
     gain : float
@@ -485,23 +474,8 @@ def api_camera_settings():
     """
     payload = request.get_json(silent=True) or {}
     try:
-        if "exposure" in payload:
-            cam.set_exposure(payload["exposure"])
-        if "stream_exposure" in payload:
-            cam.set_stream_exposure(payload["stream_exposure"])
-        if "gain" in payload:
-            cam.set_gain(payload["gain"])
-        if "offset" in payload:
-            cam.set_offset(payload["offset"])
-        if "temperature" in payload:
-            cam.set_temperature(payload["temperature"])
-        if "binning" in payload:
-            cam.set_binning(payload["binning"])
-        if "frame_type" in payload:
-            cam.set_frame_type(payload["frame_type"])
-        if isinstance(payload.get("resolution"), dict):
-            cam.set_resolution(payload["resolution"]["width"],
-                               payload["resolution"]["height"])
+        for name, value in payload.items():
+            cam.set_property_value(name, value)
     except (camera.CameraError, KeyError, TypeError, ValueError) as exc:
         return _json_err("Ajuste inválido: %s" % exc)
     return _json_ok(cam.settings())
@@ -1001,12 +975,10 @@ def api_logs_push():
         ``{"logged": true}``
     """
     data = request.get_json(silent=True) or {}
-    level = (data.get("level") or "INFO").upper()
+    level = logging.getLevelName(str(data.get("level") or "INFO").upper())
     msg = data.get("msg") or ""
     if msg:
-        log.get_logger("web").log(
-            getattr(__import__("logging"), level, logging.INFO), msg
-        )
+        log.get_logger("web").log(level if isinstance(level, int) else logging.INFO, msg)
     return _json_ok({"logged": True})
 
 
