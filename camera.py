@@ -22,6 +22,14 @@ Las capturas usan ``CCD_EXPOSURE`` y entregan el BLOB en formato FITS
 (Flexible Image Transport System), el estándar en astronomía. El FITS
 contiene metadatos del telescopio (coordenadas, fecha, etc.).
 
+En INDI, escribir ``CCD_EXPOSURE`` **inicia** una exposición (y su valor
+es la cuenta atrás). Por eso la "exposición de captura" es un ajuste
+local del controlador (``snapshot_exposure``) que solo se envía al
+driver al pedir una instantánea.
+
+Frames de video y capturas llegan por el mismo BLOB ``CCD1``; se
+distinguen por el atributo ``format`` (``.stream_jpg`` frente a ``.fits``).
+
 **Watchdog de streaming:**
 
 Un hilo monitoriza si el stream entrega frames. Si no llega ningún frame
@@ -155,7 +163,6 @@ _WATCHDOG_MAX_RESTARTS = 5
 """int: Máximo de reinicios automáticos del watchdog."""
 
 NUMERIC_SETTINGS = {
-    "exposure": (CCD_EXPOSURE, CCD_EXPOSURE_ELEM),
     "gain": (CCD_GAIN, "CCD_GAIN_VALUE"),
     "offset": (CCD_OFFSET, "CCD_OFFSET_VALUE"),
     "temperature": (CCD_TEMPERATURE, CCD_TEMPERATURE_ELEM),
@@ -167,14 +174,15 @@ simulador usa "GAIN" pero otros drivers usan "CCD_GAIN_VALUE". Si el
 elemento preferido no existe, se usa el primero de la propiedad.
 """
 
-FRAME_TYPE_NAMES = ("FRAME_LIGHT", "FRAME_BIAS", "FRAME_DARK", "FRAME_FLAT")
-"""tuple: Nombres estándar de tipos de frame.
 
-- FRAME_LIGHT: imagen normal del cielo.
-- FRAME_BIAS: imagen con exposición cero (ruido electrónico).
-- FRAME_DARK: imagen con cubierta (ruido térmico).
-- FRAME_FLAT: imagen de campo plano (calibración óptica).
-"""
+def _is_video_format(fmt):
+    """True si el ``format`` de un BLOB ``CCD1`` es un frame de video.
+
+    Los frames del streaming llegan como ``.stream_jpg`` (o ``.stream``);
+    las capturas individuales como ``.fits``, ``.xisf``, etc.
+    """
+    fmt = (fmt or "").lower()
+    return fmt.startswith(".stream") or fmt in (".jpg", ".jpeg")
 
 
 def _elem_name(prop, preferred):
@@ -278,9 +286,14 @@ class CameraController:
     def __init__(self, indi, device=None):
         self.indi = indi
         self.device = device or config.CAMERA_DEVICE
+        self.snapshot_exposure = config.SNAPSHOT_EXPOSURE
+        self.stream_exposure = config.STREAM_EXPOSURE
         self.latest_frame = None
         self.last_frame_time = 0.0
         self.last_frame_format = ""
+        self._capture = None
+        self._capture_format = ""
+        self._capture_seq = 0
         self._frame_cond = threading.Condition()
         self.frame_listeners = []
         self.streaming = False
@@ -363,7 +376,10 @@ class CameraController:
         Procesa cambios en las propiedades de la cámara:
         - ``CONNECTION``: actualiza ``self.connected``.
         - ``CCD_VIDEO_STREAM``: actualiza ``self.streaming``.
-        - ``CCD1`` (blob): almacena el frame y notifica listeners.
+        - ``CCD1`` (blob): un frame de video (se notifica a los
+          listeners) o una captura individual (para ``snapshot()``).
+
+        Se ejecuta en el hilo de red INDI: no debe bloquear.
         """
         if device != self.device:
             return
@@ -376,17 +392,24 @@ class CameraController:
                 self._stream_since = time.time()
         elif prop.name == CCD1 and prop.kind == "blob":
             elem = prop.get(CCD1)
-            blob = elem.value if elem else None
-            logger.debug("CCD1 blob recibido: size=%d format=%s",
-                         len(blob) if blob else 0,
-                         (elem.attrs or {}).get("format", "") if elem else "")
-            if blob:
-                self.latest_frame = blob
-                self.last_frame_time = time.time()
-                self._watchdog_restarts = 0
-                self.last_frame_format = (prop.get(CCD1).attrs or {}).get("format", "")
-                with self._frame_cond:
-                    self._frame_cond.notify_all()
+            if elem is None or not elem.value:
+                return
+            blob = elem.value
+            fmt = elem.attrs.get("format", "")
+            logger.debug("CCD1 blob recibido: size=%d format=%s", len(blob), fmt)
+            video = _is_video_format(fmt)
+            with self._frame_cond:
+                if video:
+                    self.latest_frame = blob
+                    self.last_frame_time = time.time()
+                    self.last_frame_format = fmt
+                    self._watchdog_restarts = 0
+                else:
+                    self._capture = blob
+                    self._capture_format = fmt
+                    self._capture_seq += 1
+                self._frame_cond.notify_all()
+            if video:
                 for listener in self.frame_listeners:
                     try:
                         listener(blob)
@@ -404,7 +427,7 @@ class CameraController:
             - ``device``: nombre del dispositivo.
             - ``connected``: bool, si está conectada.
             - ``streaming``: bool, si el streaming está activo.
-            - ``exposure``: float o None, exposición actual (segundos).
+            - ``exposure``: float, exposición de las capturas (segundos).
             - ``stream_exposure``: float o None, exposición del stream.
             - ``fps_limit``: int o None, límite de FPS.
             - ``frame_age``: float o None, segundos desde el último frame.
@@ -416,15 +439,12 @@ class CameraController:
         >>> cam.status()
         {'device': 'CCD Simulator', 'connected': True, ...}
         """
-        prop = self.indi.get_property(self.device, CCD_EXPOSURE)
-        exposure = prop.value(CCD_EXPOSURE_ELEM) if prop else None
-        stream_exp = self._streaming_exposure()
         return {
             "device": self.device,
             "connected": self.connected,
             "streaming": self.streaming,
-            "exposure": exposure,
-            "stream_exposure": stream_exp,
+            "exposure": self.snapshot_exposure,
+            "stream_exposure": self._streaming_exposure(),
             "fps_limit": self._fps_limit(),
             "frame_age": round(time.time() - self.last_frame_time, 2)
             if self.last_frame_time else None,
@@ -802,6 +822,9 @@ class CameraController:
     def set_exposure(self, value):
         """Establece la exposición para capturas individuales.
 
+        Solo guarda el valor: en INDI, escribir ``CCD_EXPOSURE`` inicia
+        una exposición, así que se envía al driver en ``snapshot()``.
+
         Parameters
         ----------
         value : float
@@ -809,19 +832,18 @@ class CameraController:
 
         Raises
         ------
-        CameraError
-            Si la cámara no expone la propiedad ``CCD_EXPOSURE``.
+        ValueError
+            Si el valor no es un número positivo.
 
         Examples
         --------
         >>> cam.set_exposure(2.0)  # 2 segundos de exposición
         """
-        logger.info("Cámara: exposición → %ss", value)
-        prop = self.indi.get_property(self.device, CCD_EXPOSURE)
-        if prop is None:
-            raise CameraError("La cámara no expone CCD_EXPOSURE")
-        elem = _elem_name(prop, CCD_EXPOSURE_ELEM)
-        self.indi.set_number(self.device, CCD_EXPOSURE, {elem: value})
+        value = float(value)
+        if value < 0:
+            raise ValueError("La exposición no puede ser negativa")
+        logger.info("Cámara: exposición de captura → %ss", value)
+        self.snapshot_exposure = value
 
     def set_stream_exposure(self, value):
         """Establece la exposición por frame del streaming.
@@ -1133,6 +1155,8 @@ class CameraController:
             - Para numéricos: ``{"value", "min", "max", "step", "label"}``.
             - Para switches: ``{"value": [activo], "options": {elem: label}}``.
 
+            Los ajustes que la cámara no expone no aparecen.
+
         Examples
         --------
         >>> info = cam.settings()
@@ -1143,7 +1167,7 @@ class CameraController:
         """
         out = {"properties": {}}
 
-        def _num(prop_name, elem_name=None, readonly=False):
+        def _num(prop_name, elem_name=None):
             """Serializa una propiedad numérica con value/min/max/step/label."""
             prop = self.indi.get_property(self.device, prop_name)
             if prop is None:
@@ -1155,16 +1179,13 @@ class CameraController:
             if elem is None:
                 return None
             a = elem.attrs
-            r = {
+            return {
                 "value": elem.value,
                 "min": float(a.get("min", 0)),
                 "max": float(a.get("max", 0)),
                 "step": float(a.get("step", 0)),
                 "label": elem.label or ename,
             }
-            if readonly:
-                r["readonly"] = True
-            return r
 
         def _switch(prop_name):
             """Serializa un switch con sus opciones y cuál está activa."""
@@ -1176,46 +1197,49 @@ class CameraController:
                 "options": {n: (e.label or n) for n, e in prop.elements.items()},
             }
 
-        for key, (prop_name, elem_name) in NUMERIC_SETTINGS.items():
-            info = _num(prop_name, elem_name)
-            if info is not None:
-                out["properties"][key] = info
-
-        out["properties"]["stream_exposure"] = _num(
-            STREAM_EXPOSURE_PROP, STREAM_EXPOSURE_ELEM)
-        out["properties"]["resolution_width"] = _num(CCD_FRAME, "WIDTH")
-        out["properties"]["resolution_height"] = _num(CCD_FRAME, "HEIGHT")
-        out["properties"]["binning"] = _num(CCD_BINNING)
-        out["properties"]["frame_type"] = _switch(CCD_FRAME_TYPE)
+        props = {key: _num(prop_name, elem_name)
+                 for key, (prop_name, elem_name) in NUMERIC_SETTINGS.items()}
+        exposure = _num(CCD_EXPOSURE, CCD_EXPOSURE_ELEM)
+        if exposure is not None:
+            exposure["value"] = self.snapshot_exposure
+        props["exposure"] = exposure
+        props["stream_exposure"] = _num(STREAM_EXPOSURE_PROP, STREAM_EXPOSURE_ELEM)
+        props["resolution_width"] = _num(CCD_FRAME, "WIDTH")
+        props["resolution_height"] = _num(CCD_FRAME, "HEIGHT")
+        props["binning"] = _num(CCD_BINNING)
+        props["frame_type"] = _switch(CCD_FRAME_TYPE)
+        out["properties"] = {k: v for k, v in props.items() if v is not None}
         return out
 
     # ------------------------------------------------------- snapshot
 
     def snapshot(self, exposure=None, filename=None):
-        """Captura una imagen individual (snapshot) en formato FITS.
+        """Captura una imagen individual (snapshot), normalmente en FITS.
 
         Detiene el streaming si está activo, expone con el tiempo dado,
-        espera el BLOB FITS y lo guarda en disco. Después, reinicia el
-        streaming si estaba activo antes.
+        espera el BLOB de la captura (uno nuevo, no uno anterior) y lo
+        guarda en disco. Después, reinicia el streaming si estaba activo.
 
         Parameters
         ----------
         exposure : float, optional
             Tiempo de exposición en segundos. Si es None, usa
-            ``config.SNAPSHOT_EXPOSURE`` (1.0s por defecto).
+            ``self.snapshot_exposure`` (ajustable con ``set_exposure``).
         filename : str, optional
             Nombre del archivo de salida. Si es None, genera uno con
-            timestamp: ``snapshot_YYYYMMDD_HHMMSS.fits``.
+            timestamp: ``snapshot_YYYYMMDD_HHMMSS.fits`` (la extensión
+            es la del formato que envía el driver).
 
         Returns
         -------
         str
-            Ruta completa del archivo FITS guardado.
+            Ruta completa del archivo guardado.
 
         Raises
         ------
         CameraError
-            Si no se recibió la imagen tras la exposición.
+            Si la cámara no expone ``CCD_EXPOSURE`` o no se recibió la
+            imagen tras la exposición.
 
         Notes
         -----
@@ -1231,16 +1255,22 @@ class CameraController:
         >>> # Con nombre personalizado:
         >>> path = cam.snapshot(filename="m42_lights.fits")
         """
+        exp = float(exposure) if exposure is not None else self.snapshot_exposure
+        prop = self.indi.get_property(self.device, CCD_EXPOSURE)
+        if prop is None:
+            raise CameraError("La cámara no expone CCD_EXPOSURE")
         was_streaming = self.streaming
         if was_streaming:
             self.stop_stream()
         try:
-            exp = exposure if exposure is not None else config.SNAPSHOT_EXPOSURE
-            self.set_exposure(exp)
-            blob = self._wait_snapshot_blob(timeout=exp + 15)
+            with self._frame_cond:
+                seq = self._capture_seq
+            self.indi.set_number(self.device, CCD_EXPOSURE,
+                                 {_elem_name(prop, CCD_EXPOSURE_ELEM): exp})
+            blob, fmt = self._wait_capture(seq, timeout=exp + 15)
             if not filename:
-                ts = time.strftime("%Y%m%d_%H%M%S")
-                filename = "snapshot_%s.fits" % ts
+                ext = fmt if fmt.startswith(".") else ".fits"
+                filename = "snapshot_%s%s" % (time.strftime("%Y%m%d_%H%M%S"), ext)
             path = os.path.join(config.RECORDINGS_DIR, filename)
             with open(path, "wb") as fh:
                 fh.write(blob)
@@ -1250,31 +1280,27 @@ class CameraController:
             if was_streaming:
                 self.start_stream()
 
-    def _wait_snapshot_blob(self, timeout=15):
-        """Espera el BLOB FITS de una exposición individual.
+    def _wait_capture(self, seq, timeout=15):
+        """Espera un BLOB de captura posterior a ``seq``.
 
         Parameters
         ----------
+        seq : int
+            Valor de ``_capture_seq`` antes de iniciar la exposición.
         timeout : float, optional
             Tiempo máximo de espera en segundos. Por defecto 15.
 
         Returns
         -------
-        bytes
-            Los datos FITS de la imagen.
+        tuple[bytes, str]
+            Los datos de la imagen y su formato (ej: ``".fits"``).
 
         Raises
         ------
         CameraError
-            Si no se recibió el BLOB FITS en el tiempo dado.
+            Si no se recibió la imagen en el tiempo dado.
         """
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            prop = self.indi.get_property(self.device, CCD1)
-            if prop is not None and prop.kind == "blob":
-                elem = prop.get(CCD1)
-                fmt = (elem.attrs or {}).get("format", "")
-                if elem.value and ".fits" in fmt:
-                    return elem.value
-            time.sleep(0.05)
-        raise CameraError("No se recibió la imagen tras la exposición")
+        with self._frame_cond:
+            if not self._frame_cond.wait_for(lambda: self._capture_seq != seq, timeout):
+                raise CameraError("No se recibió la imagen tras la exposición")
+            return self._capture, self._capture_format
