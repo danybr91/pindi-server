@@ -490,7 +490,7 @@ class CameraController:
         """Desconecta la cámara y detiene el streaming.
 
         Si hay streaming activo, lo detiene primero. Envía el comando
-        ``DISCONNECT`` al driver.
+        ``DISCONNECT`` al driver si está conectado.
 
         Examples
         --------
@@ -498,14 +498,11 @@ class CameraController:
         >>> cam.connected
         False
         """
-        if self.streaming:
-            self.stop_stream()
-        prop = self.indi.get_property(self.device, CONNECTION)
-        if prop is None:
-            return
-        if prop.switch(DISCONNECT_ELEM):
-            self.indi.set_switch(self.device, CONNECTION, DISCONNECT_ELEM)
+        self.stop_stream()
         self.connected = False
+        prop = self.indi.get_property(self.device, CONNECTION)
+        if prop is not None and prop.switch(CONNECT_ELEM):
+            self.indi.set_switch(self.device, CONNECTION, DISCONNECT_ELEM)
         logger.info("Cámara desconectada: %s", self.device)
 
     # ------------------------------------------------------- streaming

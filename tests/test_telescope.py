@@ -25,11 +25,18 @@ class FakeINDI:
     def get_property(self, device, name):
         return self.props.get(device, {}).get(name)
 
-    def wait_property(self, device, name, state=None, timeout=None):
+    def properties(self, device):
+        return dict(self.props.get(device, {}))
+
+    def list_devices(self):
+        return sorted(self.props)
+
+    def wait_property(self, device, name, state=None, timeout=None, check=None):
         prop = self.get_property(device, name)
-        if prop is not None and (state is None or prop.state == state):
+        if prop is not None and (state is None or prop.state == state) \
+                and (check is None or check(prop)):
             return prop
-        return prop
+        return None if (state or check) else prop
 
     def _notify(self, device, prop):
         for cb in self.listeners:
@@ -42,6 +49,9 @@ class FakeINDI:
         prop = self.get_property(device, name)
         if prop is not None:
             prop.state = "Ok"
+            if prop.rule in ("OneOfMany", "AtMostOne") and "On" in values.values():
+                for elem in prop.elements.values():
+                    elem.value = "Off"
             for k, v in values.items():
                 if k in prop.elements:
                     prop.elements[k].value = v
@@ -70,7 +80,7 @@ def _mkindi():
     props = {
         dev: {
             "CONNECTION": _prop(dev, "CONNECTION", "switch",
-                                {"CONNECT": "Off", "DISCONNECT": "On"}),
+                                {"CONNECT": "Off", "DISCONNECT": "On"}, rule="OneOfMany"),
             "TELESCOPE_MOTION_NS": _prop(dev, "TELESCOPE_MOTION_NS", "switch",
                                          {"NORTH": "Off", "SOUTH": "Off"}, rule="AtMostOne"),
             "TELESCOPE_MOTION_WE": _prop(dev, "TELESCOPE_MOTION_WE", "switch",
@@ -164,6 +174,13 @@ def main():
     assert _fmt_ra(23.999) == "23:59:56"
     assert _fmt_dec(-0.5) == "-00:30:00"
     assert _fmt_dec(1.0) == "+01:00:00"
+
+    # --- desconexión: debe enviar DISCONNECT al driver ----------------------
+    tel.disconnect()
+    assert not tel.connected
+    assert ("switch", dev, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent
+    assert indi.props[dev]["CONNECTION"].switch("DISCONNECT")
+
 
     print("OK: todos los tests del telescopio (INDI)")
 

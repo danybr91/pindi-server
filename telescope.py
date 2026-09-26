@@ -487,12 +487,10 @@ class TelescopeController:
         >>> tel.connected
         False
         """
-        prop = self.indi.get_property(self.device, CONNECTION)
-        if prop is None:
-            return
-        if prop.switch(DISCONNECT_ELEM):
-            self.indi.set_switch(self.device, CONNECTION, DISCONNECT_ELEM)
         self.connected = False
+        prop = self.indi.get_property(self.device, CONNECTION)
+        if prop is not None and prop.switch(CONNECT_ELEM):
+            self.indi.set_switch(self.device, CONNECTION, DISCONNECT_ELEM)
         logger.info("Telescopio desconectado: %s", self.device)
 
     # ---------------------------------------------------------- control
