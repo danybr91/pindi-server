@@ -30,6 +30,12 @@ driver al pedir una instantánea.
 Frames de video y capturas llegan por el mismo BLOB ``CCD1``; se
 distinguen por el atributo ``format`` (``.stream_jpg`` frente a ``.fits``).
 
+**Operaciones exclusivas:**
+
+Conectar, desconectar, arrancar/parar/reiniciar el stream, capturar y
+cambiar de dispositivo se serializan con un lock: el watchdog no puede
+reiniciar el stream en mitad de una captura ni dos peticiones pisarse.
+
 **Watchdog de streaming:**
 
 Un hilo monitoriza si el stream entrega frames. Si no llega ningún frame
@@ -80,6 +86,7 @@ Uso básico del controlador::
     client.stop()
 """
 
+import functools
 import os
 import threading
 import time
@@ -162,6 +169,10 @@ _WATCHDOG_INTERVAL = 2.0
 _WATCHDOG_MAX_RESTARTS = 5
 """int: Máximo de reinicios automáticos del watchdog."""
 
+_OP_TIMEOUT = 15.0
+"""float: Segundos que una operación espera a que termine otra antes de
+fallar con "Cámara ocupada"."""
+
 NUMERIC_SETTINGS = {
     "gain": (CCD_GAIN, "CCD_GAIN_VALUE"),
     "offset": (CCD_OFFSET, "CCD_OFFSET_VALUE"),
@@ -236,6 +247,19 @@ def _elem_name(prop, preferred):
     return None
 
 
+def _exclusive(method):
+    """Ejecuta el método con el lock de operaciones de la cámara."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if not self._op_lock.acquire(timeout=_OP_TIMEOUT):
+            raise CameraError("Cámara ocupada")
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._op_lock.release()
+    return wrapper
+
+
 class CameraError(Exception):
     """Error específico de la cámara.
 
@@ -302,6 +326,7 @@ class CameraController:
         self.device = device or config.CAMERA_DEVICE
         self.snapshot_exposure = config.SNAPSHOT_EXPOSURE
         self.stream_exposure = config.STREAM_EXPOSURE
+        self._op_lock = threading.RLock()
         self.latest_frame = None
         self.last_frame_time = 0.0
         self.last_frame_format = ""
@@ -351,6 +376,7 @@ class CameraController:
                 return name
         return None
 
+    @_exclusive
     def set_device(self, device):
         """Cambia el dispositivo de cámara activo.
 
@@ -468,6 +494,7 @@ class CameraController:
 
     # -------------------------------------------------------- conexión
 
+    @_exclusive
     def connect(self, timeout=None):
         """Conecta la cámara y arranca el streaming automáticamente.
 
@@ -519,6 +546,7 @@ class CameraController:
         except CameraError as exc:
             logger.warning("No se pudo auto-iniciar stream: %s", exc)
 
+    @_exclusive
     def disconnect(self):
         """Desconecta la cámara y detiene el streaming.
 
@@ -604,12 +632,17 @@ class CameraController:
                     "Stream sin frames; reiniciando (%d/%d) (streaming=%s, último frame %.1fs)",
                     self._watchdog_restarts + 1, _WATCHDOG_MAX_RESTARTS,
                     self.streaming, now - self.last_frame_time if self.last_frame_time else None)
+                if not self._op_lock.acquire(blocking=False):
+                    continue
                 self._watchdog_restarts += 1
                 try:
                     self.restart_stream()
                 except Exception:
                     logger.exception("No se pudo reiniciar el stream")
+                finally:
+                    self._op_lock.release()
 
+    @_exclusive
     def ensure_stream(self):
         """Garantiza que el streaming está activo y entregando frames.
 
@@ -632,6 +665,7 @@ class CameraController:
                 or time.time() - self.last_frame_time > STREAM_STALL_TIMEOUT:
             self.restart_stream()
 
+    @_exclusive
     def restart_stream(self):
         """Reinicia el streaming de video.
 
@@ -672,6 +706,7 @@ class CameraController:
         prop = self.indi.get_property(self.device, FPS_LIMIT_PROP)
         return prop.value(FPS_LIMIT_ELEM) if prop else None
 
+    @_exclusive
     def start_stream(self, timeout=10):
         """Inicia el streaming de video de la cámara.
 
@@ -738,6 +773,7 @@ class CameraController:
         self._stream_since = time.time()
         logger.info("Streaming iniciado en %s", self.device)
 
+    @_exclusive
     def stop_stream(self):
         """Detiene el streaming de video.
 
@@ -1170,6 +1206,7 @@ class CameraController:
 
     # ------------------------------------------------------- snapshot
 
+    @_exclusive
     def snapshot(self, exposure=None, filename=None):
         """Captura una imagen individual (snapshot), normalmente en FITS.
 

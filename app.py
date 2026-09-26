@@ -370,7 +370,10 @@ def api_camera_set_device():
         return _json_err("Falta 'device'")
     if device not in indi.list_devices():
         return _json_err("Dispositivo no encontrado: %s" % device, 404)
-    cam.set_device(device)
+    try:
+        cam.set_device(device)
+    except camera.CameraError as exc:
+        return _json_err(str(exc), 409)
     return _json_ok({"device": cam.device})
 
 
@@ -440,7 +443,10 @@ def api_camera_disconnect():
     JSON
         Estado de la cámara tras la desconexión.
     """
-    cam.disconnect()
+    try:
+        cam.disconnect()
+    except camera.CameraError as exc:
+        return _json_err(str(exc), 409)
     return _json_ok(cam.status())
 
 
@@ -534,7 +540,10 @@ def api_camera_stream_stop():
     JSON
         Estado de la cámara tras detener el stream.
     """
-    cam.stop_stream()
+    try:
+        cam.stop_stream()
+    except camera.CameraError as exc:
+        return _json_err(str(exc), 409)
     return _json_ok(cam.status())
 
 
