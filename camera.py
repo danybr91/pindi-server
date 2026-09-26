@@ -1129,7 +1129,7 @@ class CameraController:
             prop = self.indi.get_property(self.device, prop_name)
             if prop is None:
                 return None
-            ename = elem_name or (next(iter(prop.elements)) if prop.elements else None)
+            ename = _elem_name(prop, elem_name)
             if ename is None:
                 return None
             elem = prop.elements.get(ename)
