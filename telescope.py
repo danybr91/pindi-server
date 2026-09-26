@@ -446,7 +446,8 @@ class TelescopeController:
     def connect(self, timeout=None):
         """Conecta la montura al servidor INDI.
 
-        Envía el comando ``CONNECT`` y espera a que el estado sea "Ok".
+        Envía el comando ``CONNECT`` (si hace falta) y espera a que el
+        driver confirme la conexión con estado "Ok".
 
         Parameters
         ----------
@@ -471,11 +472,13 @@ class TelescopeController:
             raise TelescopeError("El telescopio '%s' no está disponible en INDI" % self.device)
         if not prop.switch(CONNECT_ELEM):
             self.indi.set_switch(self.device, CONNECTION, CONNECT_ELEM)
-        prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout)
+        prop = self.indi.wait_property(self.device, CONNECTION, state="Ok", timeout=timeout,
+                                       check=lambda p: p.switch(CONNECT_ELEM))
         if prop is None:
             self.last_error = "No se pudo conectar el telescopio"
             raise TelescopeError(self.last_error)
         self.connected = True
+        self.last_error = ""
         logger.info("Telescopio conectado: %s", self.device)
 
     def disconnect(self):
@@ -498,6 +501,9 @@ class TelescopeController:
     def _require(self, prop_name):
         """Verifica que la montura expone una propiedad, o lanza error.
 
+        Justo después de conectar, el driver aún está definiendo sus
+        propiedades; si la montura está conectada se espera hasta 3 s.
+
         Parameters
         ----------
         prop_name : str
@@ -513,7 +519,8 @@ class TelescopeController:
         TelescopeError
             Si la propiedad no existe en la montura.
         """
-        prop = self.indi.get_property(self.device, prop_name)
+        prop = self.indi.wait_property(self.device, prop_name,
+                                       timeout=3.0 if self.connected else 0)
         if prop is None:
             raise TelescopeError("El telescopio no expone %s" % prop_name)
         return prop
