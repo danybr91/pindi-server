@@ -1036,6 +1036,32 @@ class INDIClient:
             dev = self.devices.get(device)
             return dev.get(name) if dev else None
 
+    def properties(self, device):
+        """Copia de las propiedades de un dispositivo (segura entre hilos).
+
+        El hilo de red modifica ``devices`` continuamente; iterar sobre
+        el diccionario original desde otro hilo puede lanzar
+        ``RuntimeError: dictionary changed size during iteration``.
+
+        Parameters
+        ----------
+        device : str
+            Nombre del dispositivo.
+
+        Returns
+        -------
+        dict[str, Property]
+            Copia superficial ``nombre -> Property`` (vacía si el
+            dispositivo no existe).
+
+        Examples
+        --------
+        >>> "CCD1" in client.properties("CCD Simulator")
+        True
+        """
+        with self._lock:
+            return dict(self.devices.get(device, {}))
+
     def list_devices(self):
         """Lista todos los dispositivos conocidos.
 
@@ -1053,8 +1079,8 @@ class INDIClient:
         with self._lock:
             return sorted(self.devices)
 
-    def wait_property(self, device, name, state=None, timeout=None):
-        """Espera a que exista una propiedad (y opcionalmente tenga un estado).
+    def wait_property(self, device, name, state=None, timeout=None, check=None):
+        """Espera a que exista una propiedad (y opcionalmente cumpla una condición).
 
         Útil después de enviar un comando, para esperar a que el
         servidor responda. Por ejemplo, después de ``set_switch`` para
@@ -1072,14 +1098,16 @@ class INDIClient:
         timeout : float, optional
             Tiempo máximo de espera en segundos. Por defecto
             ``config.INDI_CONNECT_TIMEOUT``.
+        check : callable, optional
+            Condición adicional ``check(prop) -> bool`` (ej: que un
+            switch concreto esté en "On").
 
         Returns
         -------
         Property or None
-            La propiedad si coincide con el estado pedido, o None si
-            expira el timeout. Si ``state`` es None y la propiedad
-            existe pero no tiene el estado pedido, devuelve la propiedad
-            de todas formas al expirar el timeout.
+            La propiedad si cumple ``state`` y ``check``, o None si
+            expira el timeout. Si no se pidió ni ``state`` ni ``check``,
+            al expirar devuelve la propiedad si existe.
 
         Notes
         -----
@@ -1098,11 +1126,12 @@ class INDIClient:
         with self._cond:
             while True:
                 prop = self.get_property(device, name)
-                if prop is not None and (state is None or prop.state == state):
+                if prop is not None and (state is None or prop.state == state) \
+                        and (check is None or check(prop)):
                     return prop
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return None if state else prop
+                    return None if (state or check) else prop
                 self._cond.wait(remaining)
 
     # ------------------------------------------------------------ envío
@@ -1288,31 +1317,4 @@ class INDIClient:
                      " ".join('%s=%s' % (k, v) for k, v in values.items()))
         self._send_raw(
             ('<newTextVector device=%s name=%s>%s</newTextVector>'
-             % (quoteattr(device), quoteattr(name), items)).encode())
-
-    def set_blob(self, device, name, values):
-        """Envía datos BLOB al servidor (imágenes, archivos).
-
-        Parameters
-        ----------
-        device : str
-            Nombre del dispositivo.
-        name : str
-            Nombre de la propiedad BLOB.
-        values : dict
-            Diccionario nombre_elem -> bytes. Los bytes se codifican
-            a base64 automáticamente.
-
-        Notes
-        -----
-        Este método se raramente usado directamente. Los BLOBs de video
-        (imágenes JPEG) fluyen del servidor al cliente; este método es
-        para enviar datos al servidor (ej: upload de calibración).
-        """
-        items = "".join(
-            '<oneBLOB name=%s size="%d">%s</oneBLOB>' % (
-                quoteattr(n), len(v), base64.b64encode(v).decode())
-            for n, v in values.items())
-        self._send_raw(
-            ('<newBLOBVector device=%s name=%s>%s</newBLOBVector>'
              % (quoteattr(device), quoteattr(name), items)).encode())
