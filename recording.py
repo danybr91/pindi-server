@@ -25,7 +25,9 @@ AVI es un formato de contenedor que organiza los datos en "chunks"
    con campos vacíos (se parchean al cerrar).
 2. ``write_frame(jpeg)``: escribe cada frame JPEG como chunk '00dc'.
 3. ``close()``: escribe el índice ``idx1`` y parchea los tamaños
-   en la cabecera.
+   en la cabecera, y también los FPS con la cadencia real medida entre
+   el primer y el último frame (el stream INDI no tiene FPS fijos: los
+   marca la exposición por frame).
 
 **Compresión MJPEG:**
 
@@ -67,6 +69,10 @@ import config
 from log import get_logger
 
 logger = get_logger("recording")
+
+LISTED_EXTS = ("." + config.RECORD_EXT, ".fits", ".fz", ".xisf")
+"""tuple: Extensiones que se listan y se pueden borrar desde la web
+(videos AVI e instantáneas FITS/XISF)."""
 
 
 def jpeg_size(data):
@@ -145,8 +151,9 @@ class AVIRecorder:
         Ancho de la imagen en píxeles.
     height : int
         Alto de la imagen en píxeles.
-    fps : int, optional
-        Frames por segundo. Por defecto 30. Se ajusta a 1 mínimo.
+    fps : float, optional
+        Frames por segundo iniciales. Por defecto 30. Al cerrar se
+        sustituyen por los FPS medidos si hay al menos 2 frames.
 
     Attributes
     ----------
@@ -156,8 +163,8 @@ class AVIRecorder:
         Ancho de la imagen.
     height : int
         Alto de la imagen.
-    fps : int
-        Frames por segundo.
+    fps : float
+        Frames por segundo (los medidos tras ``close()``).
     frames : int
         Número de frames escritos hasta el momento.
 
@@ -165,7 +172,10 @@ class AVIRecorder:
     -----
     La cabecera se escribe al ``__init__()`` con campos vacíos (total
     frames = 0, tamaños = 0). Estos valores se parchean en ``close()``
-    cuando se conoce el número real de frames.
+    cuando se conoce el número real de frames y la cadencia real.
+
+    La tasa se guarda como ``dwRate / dwScale`` con ``dwScale = 1000``
+    para admitir FPS fraccionarios (ej: 9.87 fps).
 
     Examples
     --------
@@ -185,10 +195,11 @@ class AVIRecorder:
         self.path = path
         self.width = width
         self.height = height
-        self.fps = max(1, int(round(fps)))
+        self.fps = max(1.0, float(fps))
         self.frames = 0
         self._max_frame = 0
-        self._started = time.time()
+        self._first_t = None
+        self._last_t = None
         self._fh = open(path, "wb")
         self._riff_pos = 4
         self._avih_data_pos = None
@@ -219,7 +230,7 @@ class AVIRecorder:
         hdrl_start = fh.tell()
 
         avih = struct.pack(self._AVIHEADER,
-                           1000000 // self.fps,   # dwMicroSecPerFrame
+                           0,                      # dwMicroSecPerFrame (parchear)
                            0,                      # dwMaxBytesPerSec
                            0,                      # dwPaddingGranularity
                            0x10,                   # dwFlags (AVIF_HASINDEX)
@@ -244,7 +255,7 @@ class AVIRecorder:
                            b"vids", b"MJPG",
                            0, 0, 0,                # dwFlags, wPriority, wLanguage
                            0,                      # dwInitialFrames
-                           1, self.fps,            # dwScale, dwRate
+                           0, 0,                   # dwScale, dwRate (parchear)
                            0,                      # dwStart
                            0,                      # dwLength (parchear)
                            0,                      # dwSuggestedBufferSize (parchear)
@@ -264,6 +275,7 @@ class AVIRecorder:
         fh.write(b"strf")
         fh.write(struct.pack("<I", 40))
         fh.write(strf)
+        self._write_rate()
 
         strl_end = fh.tell()
         fh.seek(strl_size_pos)
@@ -282,9 +294,31 @@ class AVIRecorder:
         fh.write(b"movi")
         self._movi_data_start = fh.tell()
 
+    def _write_rate(self):
+        """Escribe ``self.fps`` en avih (µs/frame) y strh (dwScale/dwRate)."""
+        fh = self._fh
+        pos = fh.tell()
+        fh.seek(self._avih_data_pos)
+        fh.write(struct.pack("<I", int(round(1000000 / self.fps))))
+        fh.seek(self._strh_data_pos + 20)
+        fh.write(struct.pack("<2I", 1000, int(round(self.fps * 1000))))
+        fh.seek(pos)
+
+    def measured_fps(self):
+        """FPS reales entre el primer y el último frame, o None si no hay datos.
+
+        Returns
+        -------
+        float or None
+            ``(frames - 1) / (t_último - t_primero)``.
+        """
+        if self.frames < 2 or self._last_t <= self._first_t:
+            return None
+        return (self.frames - 1) / (self._last_t - self._first_t)
+
     # ------------------------------------------------------------ frames
 
-    def write_frame(self, jpeg):
+    def write_frame(self, jpeg, t=None):
         """Escribe un frame JPEG en la lista ``movi``.
 
         Cada frame se escribe como un chunk ``00dc`` (stream 0, datos
@@ -295,6 +329,9 @@ class AVIRecorder:
         ----------
         jpeg : bytes
             Frame JPEG comprimido.
+        t : float, optional
+            Instante de llegada del frame (``time.time()`` por defecto).
+            Se usa para calcular los FPS reales.
 
         Notes
         -----
@@ -318,6 +355,10 @@ class AVIRecorder:
         self._idx.append((offset, size))
         self.frames += 1
         self._max_frame = max(self._max_frame, size)
+        t = time.time() if t is None else t
+        if self._first_t is None:
+            self._first_t = t
+        self._last_t = t
 
     # ------------------------------------------------------------ cierre
 
@@ -329,8 +370,8 @@ class AVIRecorder:
 
         - ``RIFF``: tamaño total del archivo.
         - ``movi``: tamaño de la lista de frames.
-        - ``avih``: dwTotalFrames y dwSuggestedBufferSize.
-        - ``strh``: dwLength y dwSuggestedBufferSize.
+        - ``avih``: dwMicroSecPerFrame, dwTotalFrames y dwSuggestedBufferSize.
+        - ``strh``: dwRate, dwLength y dwSuggestedBufferSize.
 
         Después de ``close()``, el archivo AVI es válido y reproducible.
 
@@ -342,6 +383,8 @@ class AVIRecorder:
         >>> # out.avi es un AVI válido y reproducible
         """
         fh = self._fh
+        self.fps = self.measured_fps() or self.fps
+        self._write_rate()
         movi_size = fh.tell() - (self._movi_size_pos + 4)
         idx_data = b"".join(
             struct.pack("<4sIII", b"00dc", 0x10, off, size)
@@ -363,8 +406,8 @@ class AVIRecorder:
         fh.write(struct.pack("<2I", self.frames, buf))    # dwLength, dwSuggestedBufferSize
 
         fh.close()
-        logger.info("Grabación cerrada: %s (%d frames, %s bytes)",
-                    self.path, self.frames, file_size + 8)
+        logger.info("Grabación cerrada: %s (%d frames, %.2f fps, %s bytes)",
+                    self.path, self.frames, self.fps, file_size + 8)
 
 
 class RecordingManager:
@@ -401,7 +444,7 @@ class RecordingManager:
         self.camera = camera
         self.recorder = None
         self._lock = threading.Lock()
-        self._frame_times = []
+        self._record_started = 0.0
         camera.frame_listeners.append(self._on_frame)
         self._ensure_dir()
 
@@ -431,34 +474,12 @@ class RecordingManager:
         """bool: True si hay una grabación en curso."""
         return self.recorder is not None
 
-    def estimated_fps(self):
-        """Estima los FPS actuales del streaming.
-
-        Mide la frecuencia de llegada de frames en los últimos 2
-        segundos para estimar los FPS reales del stream.
-
-        Returns
-        -------
-        float
-            FPS estimados (0.0 si no hay suficientes frames).
-
-        Examples
-        --------
-        >>> rec.estimated_fps()
-        29.5
-        """
-        now = time.time()
-        self._frame_times = [t for t in self._frame_times if now - t < 2.0]
-        n = len(self._frame_times)
-        if n >= 2:
-            return round((n - 1) / (self._frame_times[-1] - self._frame_times[0] or 1e-9), 1)
-        return 0.0
-
     def start(self, filename=None):
         """Inicia una grabación de video.
 
-        Garantiza que el streaming está activo, obtiene las dimensiones
-        del primer frame y crea un ``AVIRecorder``.
+        Garantiza que el streaming está activo (lo arranca o lo reinicia
+        si está parado o sin frames), obtiene las dimensiones del último
+        frame y crea un ``AVIRecorder``.
 
         Parameters
         ----------
@@ -472,7 +493,7 @@ class RecordingManager:
             Información de la grabación:
 
             - ``path``: str, ruta completa del archivo.
-            - ``fps``: int, frames por segundo.
+            - ``fps``: float, FPS iniciales (se corrigen al parar).
             - ``width``: int, ancho de la imagen.
             - ``height``: int, alto de la imagen.
 
@@ -491,34 +512,28 @@ class RecordingManager:
         >>> # Con nombre personalizado:
         >>> info = rec.start(filename="m42_lights.avi")
         """
+        if self.recorder is not None:
+            raise RuntimeError("Ya hay una grabación en curso")
+        try:
+            self.camera.ensure_stream()
+        except Exception:
+            logger.exception("No se pudo garantizar el stream antes de grabar")
+        frame = self.camera.latest_frame or self.camera.wait_frame(timeout=5)
+        if not frame:
+            raise RuntimeError("No hay imagen disponible para grabar")
+        width, height = jpeg_size(frame)
+        if not width:
+            raise RuntimeError("No se pudo leer el tamaño del frame JPEG")
+        fps = config.STREAM_FPS_LIMIT
         with self._lock:
             if self.recorder is not None:
                 raise RuntimeError("Ya hay una grabación en curso")
-            if self.camera.streaming and self.camera.last_frame_time \
-                    and time.time() - self.camera.last_frame_time > 3.0:
-                try:
-                    self.camera.restart_stream()
-                except Exception:
-                    logger.exception("No se pudo reiniciar el stream antes de grabar")
-            else:
-                try:
-                    self.camera.ensure_stream()
-                except Exception:
-                    logger.exception("No se pudo garantizar el stream antes de grabar")
-            frame = self.camera.latest_frame
-            if not frame:
-                raise RuntimeError("No hay imagen disponible para grabar")
-            width, height = jpeg_size(frame)
-            if not width:
-                raise RuntimeError("No se pudo leer el tamaño del frame JPEG")
-            fps = self.estimated_fps() or config.STREAM_FPS_LIMIT
             if not filename:
                 ts = time.strftime("%Y%m%d_%H%M%S")
                 filename = "video_%s.%s" % (ts, config.RECORD_EXT)
             self._ensure_dir()
             path = os.path.join(config.RECORDINGS_DIR, filename)
             self.recorder = AVIRecorder(path, width, height, fps=fps)
-            self._frame_times = []
             self._record_started = time.time()
             logger.info("Grabación iniciada: %s", path)
             return {"path": path, "fps": fps, "width": width, "height": height}
@@ -567,7 +582,7 @@ class RecordingManager:
             - ``path``: str, nombre del archivo.
             - ``frames``: int, frames grabados hasta ahora.
             - ``duration``: float, segundos desde el inicio.
-            - ``fps``: int, frames por segundo.
+            - ``fps``: float o None, FPS medidos hasta ahora.
             - ``width``: int, ancho de la imagen.
             - ``height``: int, alto de la imagen.
 
@@ -580,20 +595,22 @@ class RecordingManager:
         >>> rec.status()
         {'recording': True, 'path': 'video_20250115_103045.avi', ...}
         """
-        if self.recorder is None:
+        rec = self.recorder
+        if rec is None:
             return {"recording": False}
+        fps = rec.measured_fps()
         return {
             "recording": True,
-            "path": os.path.basename(self.recorder.path),
-            "frames": self.recorder.frames,
+            "path": os.path.basename(rec.path),
+            "frames": rec.frames,
             "duration": round(time.time() - self._record_started, 1),
-            "fps": self.recorder.fps,
-            "width": self.recorder.width,
-            "height": self.recorder.height,
+            "fps": round(fps, 2) if fps else None,
+            "width": rec.width,
+            "height": rec.height,
         }
 
     def list_recordings(self):
-        """Lista todas las grabaciones disponibles en el directorio.
+        """Lista las grabaciones AVI e instantáneas del directorio.
 
         Returns
         -------
@@ -613,7 +630,7 @@ class RecordingManager:
         out = []
         for name in sorted(os.listdir(config.RECORDINGS_DIR)):
             path = os.path.join(config.RECORDINGS_DIR, name)
-            if os.path.isfile(path) and name.lower().endswith("." + config.RECORD_EXT):
+            if os.path.isfile(path) and name.lower().endswith(LISTED_EXTS):
                 out.append({
                     "name": name,
                     "size": os.path.getsize(path),
@@ -644,7 +661,7 @@ class RecordingManager:
         if "/" in name or "\\" in name:
             raise ValueError("Nombre de archivo inválido")
         path = os.path.join(config.RECORDINGS_DIR, name)
-        if not os.path.isfile(path) or not name.lower().endswith("." + config.RECORD_EXT):
+        if not os.path.isfile(path) or not name.lower().endswith(LISTED_EXTS):
             raise FileNotFoundError(name)
         os.remove(path)
         return True

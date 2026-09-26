@@ -33,10 +33,11 @@ def test_avi_structure():
     frame = _fake_jpeg(200, 100)
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "video.avi")
-        rec = AVIRecorder(path, 200, 100, fps=25)
-        for _ in range(3):
-            rec.write_frame(frame)
+        rec = AVIRecorder(path, 200, 100, fps=30)
+        for i in range(3):
+            rec.write_frame(frame, t=100.0 + i * 0.04)
         rec.close()
+        assert abs(rec.fps - 25) < 1e-9, rec.fps
 
         data = open(path, "rb").read()
         assert data[:4] == b"RIFF"
@@ -60,9 +61,14 @@ def test_avi_structure():
         total_frames = struct.unpack("<I", data[avih_pos + 8 + 16:avih_pos + 8 + 20])[0]
         assert total_frames == 3, total_frames
 
-        # dwMicroSecPerFrame = 1000000/fps
+        # dwMicroSecPerFrame = 1000000/fps (fps medidos: 3 frames en 0.08s)
         us = struct.unpack("<I", data[avih_pos + 8:avih_pos + 12])[0]
         assert us == 40000, us
+
+        # strh: dwScale/dwRate = 25 fps
+        strh_pos = data.find(b"strh")
+        scale, rate = struct.unpack("<2I", data[strh_pos + 8 + 20:strh_pos + 8 + 28])
+        assert (scale, rate) == (1000, 25000), (scale, rate)
 
 
 class _FakeCamera:
@@ -74,6 +80,9 @@ class _FakeCamera:
 
     def ensure_stream(self):
         return None
+
+    def wait_frame(self, timeout=10):
+        return self.latest_frame
 
 
 def test_recording_manager():
