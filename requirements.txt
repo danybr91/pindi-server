@@ -2,3 +2,5 @@
 # Todo el control del hardware se hace exclusivamente a través del servidor INDI
 # (paquete de sistema "indi-bin"); no se requieren más dependencias Python.
 flask>=2.0
+# servidor WSGI recomendado en producción (python3-waitress en Debian)
+waitress>=2.0
