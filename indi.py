@@ -649,7 +649,7 @@ class INDIClient:
         self._parser = None
         self._stop = threading.Event()
         self._thread = None
-        self._last_activity = 0.0
+        self._blob_modes = {}
 
     # ----------------------------------------------------------- arranque
 
@@ -763,9 +763,13 @@ class INDIClient:
     def _connect(self):
         """Establece la conexión TCP al servidor INDI.
 
-        Crea un socket TCP con timeout, envía ``<getProperties>`` para
-        solicitar el estado actual de todos los dispositivos, y crea
-        un nuevo parser de mensajes.
+        Crea un socket TCP con timeout y keepalive, envía
+        ``<getProperties>`` para solicitar el estado actual de todos los
+        dispositivos, y crea un nuevo parser de mensajes.
+
+        indiserver guarda la configuración de BLOBs por conexión de
+        cliente, así que tras una reconexión se re-envían los
+        ``enableBLOB`` registrados previamente; si no, el video se cortaría.
 
         Raises
         ------
@@ -776,42 +780,40 @@ class INDIClient:
         """
         sock = socket.create_connection((self.host, self.port),
                                         timeout=self.connect_timeout)
-        sock.settimeout(10.0)
-        self._sock = sock
+        sock.settimeout(1.0)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        self._parser = _MessageParser(self._handle_message)
+        with self._lock:
+            self._sock = sock
+            blobs = list(self._blob_modes.items())
         self.connected = True
         self.last_error = ""
-        self._last_activity = time.time()
         logger.info("Conectado al servidor INDI en %s:%s", self.host, self.port)
-        self._parser = _MessageParser(self._handle_message)
         self._send_raw(b'<getProperties version="1.7"/>')
+        for (device, name), mode in blobs:
+            self.enable_blob(device, name, mode)
 
     def _read_loop(self):
         """Loop de lectura del socket TCP.
 
-        Recibe datos del servidor INDI, los alimenta al parser y
-        detecta condiciones de timeout:
+        Recibe datos del servidor INDI y los alimenta al parser. Termina
+        cuando el servidor cierra la conexión o hay un error de socket.
 
-        - **Sin actividad**: si no se reciben datos en 60 segundos,
-          se reconecta (el servidor puede haber caído silenciosamente).
-        - **Sin mensajes**: si llegan datos pero el parser no emite
-          mensajes durante 60 segundos, se reconecta (posible atasco).
+        Un servidor INDI sin dispositivos activos puede pasar mucho
+        tiempo sin enviar nada, así que el silencio no se trata como
+        caída: las caídas de red silenciosas las detecta el keepalive
+        TCP. El timeout del socket solo sirve para comprobar ``_stop``.
         """
         while not self._stop.is_set():
             try:
                 data = self._sock.recv(65536)
             except socket.timeout:
-                if time.time() - self._last_activity > 60:
-                    logger.warning("INDI sin actividad durante 60s; reconectando")
-                    break
                 continue
             except OSError:
                 break
             if not data:
                 break
             self._parser.feed(data)
-            if time.time() - self._last_activity > 60:
-                logger.warning("INDI sin mensajes procesados durante 60s; reconectando")
-                break
 
     def _disconnect(self):
         """Cierra la conexión TCP y espera antes de reconectar."""
@@ -848,7 +850,6 @@ class INDIClient:
         msg : dict
             Mensaje parseado con ``name``, ``attrs`` y ``children``.
         """
-        self._last_activity = time.time()
         root = msg["name"]
         attrs = msg["attrs"]
         if root == "message":
@@ -1170,12 +1171,18 @@ class INDIClient:
         Algunos drivers ignoran ``enableBLOB(*, *)`` y requieren
         registrarse por el par exacto ``(device, name)``.
 
+        El modo se recuerda y se re-envía automáticamente tras una
+        reconexión con indiserver. Si ahora no hay conexión, se lanza
+        ``INDIError`` pero el registro queda guardado igualmente.
+
         Examples
         --------
         >>> # Habilitar BLOBs de la cámara CCD:
         >>> client.enable_blob("CCD Simulator", "CCD1", "Also")
         """
         logger.info("INDI → enableBLOB: device=%s name=%s mode=%s", device, name, mode)
+        with self._lock:
+            self._blob_modes[(device, name)] = mode
         self._send_raw(
             ('<enableBLOB device=%s name=%s>%s</enableBLOB>'
              % (quoteattr(device), quoteattr(name), escape(mode))).encode())
