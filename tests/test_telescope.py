@@ -8,6 +8,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tempfile  # noqa: E402
+
+os.environ["PISERVER_DATA_DIR"] = tempfile.mkdtemp()
+
 from indi import Element, Property  # noqa: E402
 
 
@@ -18,6 +22,7 @@ class FakeINDI:
         self.props = props  # dict device -> {name: Property}
         self.sent = []      # (kind, device, name, values)
         self.listeners = []
+        self.messages = {}
 
     def add_property_listener(self, cb):
         self.listeners.append(cb)
@@ -103,7 +108,7 @@ def main():
     import time
 
     import config
-    from telescope import TelescopeController, _fmt_dec, _fmt_ra
+    from telescope import TelescopeController, _alt_az, _fmt_dec, _fmt_ra
 
     indi, dev = _mkindi()
     tel = TelescopeController(indi, device=dev)
@@ -204,6 +209,27 @@ def main():
     assert tel3.moving() == []
     assert ("switch", dev3, "TELESCOPE_MOTION_NS", {"NORTH": "Off", "SOUTH": "Off"}) in indi3.sent
 
+    # --- velocidad y dispositivo persistentes ----------------------------------
+    tel3.set_rate("MAX")
+    tel3.set_device(dev3)
+    tel4 = TelescopeController(indi3)
+    assert tel4.device == dev3
+    tel4.connect()
+    assert indi3.sent[-1] == ("switch", dev3, "TELESCOPE_SLEW_RATE", {"MAX": "On"}), indi3.sent[-1]
+
+    # --- alt/az ----------------------------------------------------------------
+    alt, az = _alt_az(0.0, 90.0, 40.0, 0.0)  # la polar: alt = latitud, az = norte
+    assert abs(alt - 40.0) < 1e-6 and min(az, 360 - az) < 1e-6, (alt, az)
+    # objeto en el meridiano (HA = 0): alt = 90 - |lat - dec|, al sur
+    t = 1700000000.0
+    jd = t / 86400.0 + 2440587.5
+    lst_h = ((280.46061837 + 360.98564736629 * (jd - 2451545.0)) % 360.0) / 15.0
+    alt, az = _alt_az(lst_h, 10.0, 40.0, 0.0, t=t)
+    assert abs(alt - 60.0) < 1e-6 and abs(az - 180.0) < 1e-6, (alt, az)
+    indi.props[dev]["GEOGRAPHIC_COORD"] = _prop(dev, "GEOGRAPHIC_COORD", "number",
+                                                {"LAT": 40.0, "LONG": 0.0, "ELEV": 0.0})
+    pos = tel.position()
+    assert pos["alt"] is not None and pos["az"] is not None, pos
 
     print("OK: todos los tests del telescopio (INDI)")
 

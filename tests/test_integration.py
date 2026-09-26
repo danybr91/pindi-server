@@ -13,6 +13,11 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tempfile  # noqa: E402
+
+# no tocar los ajustes guardados de la app (el test puede correr en su contenedor)
+os.environ["PISERVER_DATA_DIR"] = tempfile.mkdtemp()
+
 import config  # noqa: E402
 
 
