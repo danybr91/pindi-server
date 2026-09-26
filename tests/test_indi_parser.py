@@ -44,6 +44,13 @@ def test_parser_concatenated_and_split():
     msgs = _feed_parser([blob])
     assert msgs[0]["children"][0]["attrs"]["format"] == ".stream_jpg"
 
+    # byte a byte, con comentario y declaración intercalados: el escaneo se
+    # reanuda entre feeds sin perder la profundidad ni los límites
+    stream = doc1 + b"<!-- a<b -->" + b'<?xml version="1.0"?>' + doc2 + blob
+    msgs = _feed_parser([stream[i:i + 1] for i in range(len(stream))])
+    assert [m["name"] for m in msgs] == ["defNumberVector", "defSwitchVector", "setBLOBVector"], msgs
+    assert base64.b64decode(msgs[2]["children"][0]["text"]) == jpg
+
 
 def _build_store():
     c = INDIClient(host="127.0.0.1", port=1)

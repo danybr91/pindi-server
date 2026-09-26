@@ -379,6 +379,9 @@ class _MessageParser:
 
     1. Acumula datos en ``_buf``.
     2. Escanea ``_buf`` buscando el cierre de la raíz XML (depth=0).
+       El escaneo salta directamente de ``<`` en ``<`` y se reanuda donde
+       se quedó en el ``feed()`` anterior, así un BLOB de varios MB
+       (base64, sin ``<``) se recorre una sola vez y a velocidad de C.
     3. Extrae el documento completo y lo parsea con expat.
     4. Emite el mensaje procesado a ``_on_message``.
     5. Repite hasta que no haya documentos completos en el buffer.
@@ -410,7 +413,10 @@ class _MessageParser:
 
     def __init__(self, on_message):
         self._on_message = on_message
-        self._buf = b""
+        self._buf = bytearray()
+        self._pos = 0
+        self._depth = 0
+        self._start = 0
 
     def _skip_tag(self, buf, i):
         """Salta un tag XML que empieza en ``i`` (tras '<' o '</').
@@ -448,54 +454,49 @@ class _MessageParser:
         -------
         int
             Posición (exclusiva) del fin del documento raíz, o -1 si
-            el documento aún está incompleto.
+            el documento aún está incompleto. En ese caso se guarda la
+            posición y la profundidad para reanudar en el próximo ``feed()``.
+            El inicio de la etiqueta raíz queda en ``self._start`` (así se
+            descartan comentarios o declaraciones entre documentos).
         """
         buf = self._buf
         n = len(buf)
-        i = 0
-        depth = 0
-        while i < n:
-            if buf[i] != 0x3C:  # no es '<'
-                i += 1
-                continue
-            if buf[i:i + 4] == b"<!--":
-                j = buf.find(b"-->", i + 4)
-                if j < 0:
-                    return -1
-                i = j + 3
-                continue
-            if buf[i:i + 9] == b"<![CDATA[":
-                j = buf.find(b"]]>", i + 9)
-                if j < 0:
-                    return -1
-                i = j + 3
-                continue
-            if buf[i:i + 2] == b"<?":
-                j = buf.find(b"?>", i + 2)
-                if j < 0:
-                    return -1
-                i = j + 2
-                continue
-            if buf[i:i + 2] == b"<!":
-                j = buf.find(b">", i + 2)
-                if j < 0:
-                    return -1
-                i = j + 1
+        i = self._pos
+        depth = self._depth
+        while True:
+            i = buf.find(b"<", i)
+            if i < 0:
+                self._pos, self._depth = n, depth
+                return -1
+            end = -1
+            for opener, closer in ((b"<!--", b"-->"), (b"<![CDATA[", b"]]>"),
+                                   (b"<?", b"?>"), (b"<!", b">")):
+                if buf.startswith(opener, i):
+                    j = buf.find(closer, i + len(opener))
+                    end = j + len(closer) if j >= 0 else -2
+                    break
+            if end == -2:
+                break
+            if end >= 0:
+                i = end
                 continue
             closing = i + 1 < n and buf[i + 1] == 0x2F
             end = self._skip_tag(buf, i + (2 if closing else 1))
             if end < 0:
-                return -1
+                break
+            if depth == 0 and not closing:
+                self._start = i
             if closing:
                 depth -= 1
                 if depth == 0:
                     return end
-            elif end >= 2 and buf[end - 2] == 0x2F:  # autocierre "<x/>"
+            elif buf[end - 2] == 0x2F:  # autocierre "<x/>"
                 if depth == 0:
                     return end
             else:
                 depth += 1
             i = end
+        self._pos, self._depth = i, depth
         return -1
 
     def _parse_doc(self, doc):
@@ -506,26 +507,27 @@ class _MessageParser:
         doc : bytes
             Documento XML completo (sin partidos).
         """
-        root = {}
+        root = []
         stack = []
         p = expat.ParserCreate()
+        p.buffer_text = True
 
         def start(name, attrs):
-            node = {"name": name, "attrs": dict(attrs), "children": [], "text": ""}
+            node = {"name": name, "attrs": dict(attrs), "children": [], "text": []}
             if stack:
                 stack[-1]["children"].append(node)
             else:
-                root.clear()
-                root.update(node)
+                root[:] = [node]
             stack.append(node)
 
         def end(name):
             if stack:
-                stack.pop()
+                node = stack.pop()
+                node["text"] = "".join(node["text"])
 
         def char(data):
             if stack:
-                stack[-1]["text"] += data
+                stack[-1]["text"].append(data)
 
         p.StartElementHandler = start
         p.EndElementHandler = end
@@ -537,7 +539,7 @@ class _MessageParser:
             return
         if root:
             try:
-                self._on_message(root)
+                self._on_message(root[0])
             except Exception:
                 logger.exception("Error al procesar mensaje INDI")
 
@@ -568,8 +570,9 @@ class _MessageParser:
             end = self._scan_end()
             if end < 0:
                 return  # documento incompleto: esperar más datos
-            doc = self._buf[:end]
-            self._buf = self._buf[end:]
+            doc = bytes(self._buf[self._start:end])
+            del self._buf[:end]
+            self._pos = self._depth = self._start = 0
             self._parse_doc(doc)
 
 
