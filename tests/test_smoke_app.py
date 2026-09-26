@@ -94,6 +94,12 @@ def main():
     assert r.status_code == 404
     print("POST /api/device (sin dispositivo) -> 404")
 
+    # captura: estado inicial y error sin cámara
+    r = client.get("/api/camera/capture")
+    assert r.status_code == 200 and r.get_json()["data"]["state"] == "idle"
+    assert client.post("/api/camera/snapshot", json={}).status_code == 400
+    print("OK: captura (estado y error sin cámara)")
+
     app.indi.stop()
     print("SMOKE OK")
 

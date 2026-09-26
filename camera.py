@@ -30,6 +30,14 @@ driver al pedir una instantánea.
 Frames de video y capturas llegan por el mismo BLOB ``CCD1``; se
 distinguen por el atributo ``format`` (``.stream_jpg`` frente a ``.fits``).
 
+**Capturas en segundo plano:**
+
+Una exposición astronómica puede durar minutos, más de lo que aguanta una
+petición HTTP. ``start_snapshot()`` lanza la captura en un hilo y
+``capture_status()`` informa del progreso (cuenta atrás real del driver en
+``CCD_EXPOSURE``). ``abort_snapshot()`` la cancela con
+``CCD_ABORT_EXPOSURE``.
+
 **Operaciones exclusivas:**
 
 Conectar, desconectar, arrancar/parar/reiniciar el stream, capturar y
@@ -92,7 +100,7 @@ import threading
 import time
 
 import config
-from indi import STATE_ALERT
+from indi import STATE_ALERT, STATE_BUSY
 from log import get_logger
 
 logger = get_logger("camera")
@@ -111,6 +119,9 @@ CCD_EXPOSURE = "CCD_EXPOSURE"
 
 CCD_EXPOSURE_ELEM = "CCD_EXPOSURE_VALUE"
 """str: Elemento que contiene el valor de exposición (segundos)."""
+
+CCD_ABORT = "CCD_ABORT_EXPOSURE"
+"""str: Propiedad para abortar una exposición en curso."""
 
 STREAMING = "CCD_VIDEO_STREAM"
 """str: Propiedad para iniciar/detener el streaming de video."""
@@ -252,7 +263,8 @@ def _exclusive(method):
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         if not self._op_lock.acquire(timeout=_OP_TIMEOUT):
-            raise CameraError("Cámara ocupada")
+            busy = " (captura en curso)" if self._capture_active() else ""
+            raise CameraError("Cámara ocupada%s" % busy)
         try:
             return method(self, *args, **kwargs)
         finally:
@@ -327,6 +339,8 @@ class CameraController:
         self.snapshot_exposure = config.SNAPSHOT_EXPOSURE
         self.stream_exposure = config.STREAM_EXPOSURE
         self._op_lock = threading.RLock()
+        self.capture = {"state": "idle"}
+        self._capture_cancel = False
         self.latest_frame = None
         self.last_frame_time = 0.0
         self.last_frame_format = ""
@@ -472,6 +486,7 @@ class CameraController:
             - ``fps_limit``: int o None, límite de FPS.
             - ``frame_age``: float o None, segundos desde el último frame.
             - ``frame_size``: int, tamaño del último frame en bytes.
+            - ``capture``: dict, estado de la captura (``capture_status()``).
             - ``last_error``: str, último error.
 
         Examples
@@ -489,6 +504,7 @@ class CameraController:
             "frame_age": round(time.time() - self.last_frame_time, 2)
             if self.last_frame_time else None,
             "frame_size": len(self.latest_frame) if self.latest_frame else 0,
+            "capture": self.capture_status(),
             "last_error": self.last_error,
         }
 
@@ -1206,6 +1222,83 @@ class CameraController:
 
     # ------------------------------------------------------- snapshot
 
+    def _capture_active(self):
+        return self.capture.get("state") == "exposing"
+
+    def start_snapshot(self, exposure=None):
+        """Lanza una captura en segundo plano y devuelve su estado inicial.
+
+        Parameters
+        ----------
+        exposure : float, optional
+            Tiempo de exposición en segundos. Por defecto
+            ``self.snapshot_exposure``.
+
+        Returns
+        -------
+        dict
+            ``capture_status()`` recién iniciada.
+
+        Raises
+        ------
+        CameraError
+            Si ya hay una captura en curso o la cámara no puede exponer.
+        """
+        exp = float(exposure) if exposure is not None else self.snapshot_exposure
+        if exp < 0:
+            raise CameraError("La exposición no puede ser negativa")
+        if self.indi.get_property(self.device, CCD_EXPOSURE) is None:
+            raise CameraError("La cámara no expone CCD_EXPOSURE")
+        with self._frame_cond:
+            if self._capture_active():
+                raise CameraError("Ya hay una captura en curso")
+            self._capture_cancel = False
+            self.capture = {"state": "exposing", "exposure": exp, "started": time.time()}
+        threading.Thread(target=self._snapshot_job, args=(exp,),
+                         name="camera-snapshot", daemon=True).start()
+        return self.capture_status()
+
+    def _snapshot_job(self, exp):
+        try:
+            path = self.snapshot(exp)
+            result = {"state": "done", "file": os.path.basename(path)}
+        except Exception as exc:
+            logger.warning("Captura fallida: %s", exc)
+            result = {"state": "error", "error": str(exc)}
+        with self._frame_cond:
+            self.capture = {**self.capture, **result, "finished": time.time()}
+
+    def abort_snapshot(self):
+        """Cancela la captura en curso (``CCD_ABORT_EXPOSURE``)."""
+        if not self._capture_active():
+            return
+        logger.info("Cámara: abortar captura")
+        with self._frame_cond:
+            self._capture_cancel = True
+            self._frame_cond.notify_all()
+        if self.indi.get_property(self.device, CCD_ABORT) is not None:
+            self.indi.set_switch(self.device, CCD_ABORT, "ABORT")
+
+    def capture_status(self):
+        """Estado de la captura para la interfaz.
+
+        Returns
+        -------
+        dict
+            ``state`` ("idle", "exposing", "done", "error"), ``exposure``,
+            ``remaining`` (segundos, cuenta atrás del driver si la da),
+            ``file`` o ``error`` al terminar.
+        """
+        c = dict(self.capture)
+        if c.get("state") == "exposing":
+            prop = self.indi.get_property(self.device, CCD_EXPOSURE)
+            if prop is not None and prop.state == STATE_BUSY:
+                remaining = prop.value(_elem_name(prop, CCD_EXPOSURE_ELEM)) or 0.0
+            else:
+                remaining = c["exposure"] - (time.time() - c["started"])
+            c["remaining"] = round(max(0.0, remaining), 1)
+        return c
+
     @_exclusive
     def snapshot(self, exposure=None, filename=None):
         """Captura una imagen individual (snapshot), normalmente en FITS.
@@ -1261,7 +1354,7 @@ class CameraController:
                 seq = self._capture_seq
             self.indi.set_number(self.device, CCD_EXPOSURE,
                                  {_elem_name(prop, CCD_EXPOSURE_ELEM): exp})
-            blob, fmt = self._wait_capture(seq, timeout=exp + 15)
+            blob, fmt = self._wait_capture(seq, timeout=exp + 30)
             if not filename:
                 ext = fmt if fmt.startswith(".") else ".fits"
                 filename = "snapshot_%s%s" % (time.strftime("%Y%m%d_%H%M%S"), ext)
@@ -1295,6 +1388,10 @@ class CameraController:
             Si no se recibió la imagen en el tiempo dado.
         """
         with self._frame_cond:
-            if not self._frame_cond.wait_for(lambda: self._capture_seq != seq, timeout):
+            done = self._frame_cond.wait_for(
+                lambda: self._capture_seq != seq or self._capture_cancel, timeout)
+            if self._capture_cancel:
+                raise CameraError("Captura cancelada")
+            if not done:
                 raise CameraError("No se recibió la imagen tras la exposición")
             return self._capture, self._capture_format

@@ -102,6 +102,19 @@ def main():
     os.remove(out["path"])
     print("OK: grabación AVI (%d frames)" % out["frames"])
 
+    # --- captura FITS en segundo plano ----------------------------------------
+    cam.start_snapshot(exposure=0.5)
+    deadline = time.time() + 30
+    while time.time() < deadline and cam.capture_status()["state"] == "exposing":
+        time.sleep(0.2)
+    cap = cam.capture_status()
+    assert cap["state"] == "done", cap
+    path = os.path.join(config.RECORDINGS_DIR, cap["file"])
+    assert open(path, "rb").read(6) == b"SIMPLE", "la captura no es un FITS"
+    os.remove(path)
+    assert cam.streaming, "el stream no se reanudó tras la captura"
+    print("OK: captura FITS (%s)" % cap["file"])
+
     # --- telescopio --------------------------------------------------------
     tel.connect(timeout=8)
     assert tel.connected, "telescopio no conectado"

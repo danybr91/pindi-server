@@ -549,17 +549,19 @@ def api_camera_stream_stop():
 
 @app.route("/api/camera/snapshot", methods=["POST"])
 def api_camera_snapshot():
-    """Captura una imagen individual (snapshot) en formato FITS.
+    """Lanza una captura individual (FITS) en segundo plano.
 
     Body JSON (opcional)
     --------------------
     exposure : float
-        Tiempo de exposición en segundos.
+        Tiempo de exposición en segundos (por defecto, el ajuste guardado).
 
     Returns
     -------
     JSON
-        ``{"file": str}`` con el nombre del archivo FITS guardado.
+        Estado de la captura (``state="exposing"``, ``exposure``,
+        ``remaining``). El progreso y el fichero final se consultan en
+        ``GET /api/camera/capture`` (o llegan por ``/api/events``).
 
     Notes
     -----
@@ -568,10 +570,29 @@ def api_camera_snapshot():
     """
     payload = request.get_json(silent=True) or {}
     try:
-        path = cam.snapshot(exposure=payload.get("exposure"))
-    except camera.CameraError as exc:
+        info = cam.start_snapshot(exposure=payload.get("exposure"))
+    except (camera.CameraError, TypeError, ValueError) as exc:
         return _json_err(str(exc))
-    return _json_ok({"file": path.replace("\\", "/").split("/")[-1]})
+    return _json_ok(info)
+
+
+@app.route("/api/camera/capture")
+def api_camera_capture():
+    """Estado de la captura en curso o de la última terminada.
+
+    Returns
+    -------
+    JSON
+        ``{"state": "idle"|"exposing"|"done"|"error", "remaining", "file", "error"}``
+    """
+    return _json_ok(cam.capture_status())
+
+
+@app.route("/api/camera/snapshot/abort", methods=["POST"])
+def api_camera_snapshot_abort():
+    """Cancela la captura en curso."""
+    cam.abort_snapshot()
+    return _json_ok(cam.capture_status())
 
 
 @app.route("/stream/mjpeg")
