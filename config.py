@@ -199,3 +199,12 @@ TELESCOPE_PREFERRED_RATES = ["GUIDE", "CENTERING", "FIND", "MAX"]
 Cuando se solicita una tasa que el driver no soporta, se intenta
 con la primera alternativa disponible de esta lista.
 """
+
+TELESCOPE_MOTION_TIMEOUT = float(_env("PISERVER_TELESCOPE_MOTION_TIMEOUT", default="1.0"))
+"""float: Segundos sin latido del navegador tras los que se para un
+movimiento manual.
+
+Mientras se mantiene pulsado un botón de dirección, la web repite
+``/api/telescope/move`` cada ~300 ms. Si el latido se corta (red caída,
+pestaña cerrada, ``pointerup`` perdido) el servidor para la montura solo.
+"""

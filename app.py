@@ -697,7 +697,11 @@ def api_telescope_position():
 
 @app.route("/api/telescope/move", methods=["POST"])
 def api_telescope_move():
-    """Mueve la montura en una dirección cardinal.
+    """Mueve la montura en una dirección cardinal (con paro de seguridad).
+
+    Hay que repetir la petición mientras se quiera seguir moviendo (la web
+    lo hace cada ~300 ms): si pasan ``PISERVER_TELESCOPE_MOTION_TIMEOUT``
+    segundos (1 s por defecto) sin repetirla, la montura se para sola.
 
     Body JSON
     ---------

@@ -100,6 +100,9 @@ def _mkindi():
 
 
 def main():
+    import time
+
+    import config
     from telescope import TelescopeController, _fmt_dec, _fmt_ra
 
     indi, dev = _mkindi()
@@ -183,6 +186,24 @@ def main():
 
     # --- auto-detección por propiedades ---------------------------------------
     assert tel.detect_device() == dev
+
+    # --- paro de seguridad: sin latido la montura se para sola ---------------
+    config.TELESCOPE_MOTION_TIMEOUT = 0.3
+    indi3, dev3 = _mkindi()
+    tel3 = TelescopeController(indi3, device=dev3)
+    tel3.move("north")
+    tel3.move("north")  # latido: renueva el plazo sin reenviar el comando
+    assert [s for s in indi3.sent if s[2] == "TELESCOPE_MOTION_NS"] == \
+        [("switch", dev3, "TELESCOPE_MOTION_NS", {"NORTH": "On"})], indi3.sent
+    assert tel3.moving() == ["north"]
+    for _ in range(3):  # con latidos cada 0.2 s sigue moviéndose
+        time.sleep(0.2)
+        tel3.move("north")
+    assert tel3.moving() == ["north"]
+    time.sleep(0.6)
+    assert tel3.moving() == []
+    assert ("switch", dev3, "TELESCOPE_MOTION_NS", {"NORTH": "Off", "SOUTH": "Off"}) in indi3.sent
+
 
     print("OK: todos los tests del telescopio (INDI)")
 

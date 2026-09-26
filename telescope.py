@@ -41,6 +41,14 @@ Cuando el tracking está activo, la montura compensa la rotación de la
 Tierra para mantener el telescopio apuntando al mismo punto del cielo.
 Sin tracking, el objeto "drifta" fuera del campo de visión.
 
+**Paro de seguridad (dead-man):**
+
+``move()`` debe repetirse mientras se quiera mover (la web lo hace cada
+~300 ms mientras el botón está pulsado). Si pasan
+``config.TELESCOPE_MOTION_TIMEOUT`` segundos sin repetirlo, un hilo para
+la montura. Así una red caída o un ``pointerup`` perdido no dejan el
+telescopio moviéndose contra el trípode.
+
 Examples
 --------
 Uso básico del controlador::
@@ -72,6 +80,7 @@ Uso básico del controlador::
 """
 
 import re
+import threading
 import time
 
 import config
@@ -386,6 +395,10 @@ class TelescopeController:
         self.device = device or config.TELESCOPE_DEVICE
         self.connected = False
         self.last_error = ""
+        self._motion = {}
+        self._motion_deadline = 0.0
+        self._motion_lock = threading.Lock()
+        self._motion_thread = None
         indi.add_property_listener(self._on_property)
 
     def detect_device(self):
@@ -536,7 +549,12 @@ class TelescopeController:
         return prop
 
     def move(self, direction):
-        """Mueve la montura en una dirección cardinal.
+        """Mueve la montura en una dirección cardinal (con paro de seguridad).
+
+        Hay que repetir la llamada mientras se quiera seguir moviendo: si
+        pasan ``config.TELESCOPE_MOTION_TIMEOUT`` segundos sin repetirla,
+        la montura se para sola. Repetir la misma dirección solo renueva
+        el plazo (no reenvía el comando al driver).
 
         Parameters
         ----------
@@ -558,7 +576,6 @@ class TelescopeController:
         >>> tel.stop()
         """
         direction = str(direction).lower()
-        logger.info("Telescopio: movimiento → %s", direction)
         prop_name = DIRECTIONS.get(direction)
         if prop_name is None:
             raise TelescopeError("Dirección inválida: %s" % direction)
@@ -566,7 +583,45 @@ class TelescopeController:
         elem = _motion_elem(prop, direction)
         if elem is None:
             raise TelescopeError("El telescopio no expone el movimiento %s" % direction)
+        with self._motion_lock:
+            self._motion_deadline = time.monotonic() + config.TELESCOPE_MOTION_TIMEOUT
+            if self._motion.get(prop_name) == elem:
+                return
+            self._motion[prop_name] = elem
+        logger.info("Telescopio: movimiento → %s", direction)
         self.indi.set_switch(self.device, prop_name, elem)
+        self._start_motion_watchdog()
+
+    def _start_motion_watchdog(self):
+        """Arranca (una vez) el hilo que para movimientos sin latido."""
+        if self._motion_thread and self._motion_thread.is_alive():
+            return
+        self._motion_thread = threading.Thread(
+            target=self._motion_watchdog, name="telescope-deadman", daemon=True)
+        self._motion_thread.start()
+
+    def _motion_watchdog(self):
+        while True:
+            time.sleep(0.1)
+            with self._motion_lock:
+                expired = self._motion and time.monotonic() > self._motion_deadline
+            if expired:
+                logger.warning("Movimiento sin latido del cliente; parando la montura")
+                try:
+                    self.stop()
+                except Exception:
+                    logger.exception("No se pudo parar la montura")
+
+    def moving(self):
+        """Direcciones manuales activas (ej: ``["north"]``)."""
+        with self._motion_lock:
+            active = set(self._motion.values())
+        out = []
+        for direction, prop_name in DIRECTIONS.items():
+            prop = self.indi.get_property(self.device, prop_name)
+            if prop is not None and _motion_elem(prop, direction) in active:
+                out.append(direction)
+        return out
 
     def stop(self):
         """Detiene todos los movimientos de la montura.
@@ -580,6 +635,8 @@ class TelescopeController:
         >>> tel.stop()  # el telescopio para de moverse
         """
         logger.info("Telescopio: parar movimiento")
+        with self._motion_lock:
+            self._motion.clear()
         for prop_name in _MOTION_ELEMS:
             prop = self.indi.get_property(self.device, prop_name)
             if prop is not None:
@@ -801,6 +858,7 @@ class TelescopeController:
             - ``position``: dict o None, coordenadas actuales.
             - ``rate``: list o None, tasa de slew actual.
             - ``tracking``: str o None, estado de tracking.
+            - ``moving``: list, direcciones manuales activas.
             - ``last_error``: str, último error.
 
         Examples
@@ -816,5 +874,6 @@ class TelescopeController:
             "position": pos,
             "rate": self.current_rate(),
             "tracking": self.tracking_state(),
+            "moving": self.moving(),
             "last_error": self.last_error,
         }
