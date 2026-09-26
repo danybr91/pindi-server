@@ -14,6 +14,23 @@
         "responses": {"200": {"description": "Estado de INDI, cámara, telescopio y grabación"}}
       }
     },
+    "/api/events": {
+      "get": {
+        "summary": "Canal de eventos (Server-Sent Events)",
+        "description": "Eventos: status (igual que /api/status, al cambiar y cada segundo), log ({lines}), recordings ({files}).",
+        "tags": ["Sistema"],
+        "responses": {"200": {"description": "text/event-stream", "content": {"text/event-stream": {}}}}
+      }
+    },
+    "/api/login": {
+      "post": {
+        "summary": "Valida el token de acceso y pone la cookie",
+        "description": "Solo necesario si PISERVER_API_TOKEN está definido. Alternativa: cabecera X-Api-Token.",
+        "tags": ["Sistema"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"token": {"type": "string"}}}}}},
+        "responses": {"200": {"description": "Token correcto"}, "401": {"description": "Token incorrecto"}}
+      }
+    },
     "/api/devices": {
       "get": {
         "summary": "Dispositivos y propiedades INDI",
@@ -154,20 +171,45 @@
     },
     "/api/camera/snapshot": {
       "post": {
-        "summary": "Captura FITS individual",
+        "summary": "Lanza una captura FITS en segundo plano",
+        "description": "Responde enseguida con el estado (state=exposing, remaining). El progreso y el fichero final: GET /api/camera/capture o /api/events.",
         "tags": ["Cámara"],
         "requestBody": {
           "content": {"application/json": {"schema": {
             "type": "object",
-            "properties": {"exposure": {"type": "number", "description": "Exposición (s)"}}
+            "properties": {"exposure": {"type": "number", "description": "Exposición (s); por defecto la guardada"}}
           }}}
         },
-        "responses": {"200": {"description": "Archivo guardado"}, "400": {"description": "Error"}}
+        "responses": {"200": {"description": "Captura iniciada"}, "400": {"description": "Error o captura ya en curso"}}
+      }
+    },
+    "/api/camera/capture": {
+      "get": {
+        "summary": "Estado de la captura",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "state: idle|exposing|done|error, exposure, remaining, file, error"}}
+      }
+    },
+    "/api/camera/snapshot/abort": {
+      "post": {
+        "summary": "Cancela la captura en curso",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Estado de la captura"}}
+      }
+    },
+    "/stream/frame": {
+      "get": {
+        "summary": "Frame JPEG individual",
+        "description": "Devuelve el último frame. Con ?next=1 espera (hasta 2 s) al siguiente frame nuevo; así lo usa la interfaz web.",
+        "tags": ["Cámara"],
+        "parameters": [{"name": "next", "in": "query", "required": false, "schema": {"type": "string"}, "description": "Si está presente, espera al siguiente frame"}],
+        "responses": {"200": {"description": "Imagen JPEG", "content": {"image/jpeg": {}}}, "204": {"description": "Sin streaming activo"}}
       }
     },
     "/stream/mjpeg": {
       "get": {
         "summary": "Stream MJPEG multipart",
+        "description": "Para clientes externos (VLC, <img>). Ocupa un hilo del servidor mientras está abierto.",
         "tags": ["Cámara"],
         "responses": {"200": {"description": "Video en vivo"}}
       }
@@ -217,7 +259,8 @@
     },
     "/api/telescope/move": {
       "post": {
-        "summary": "Mover telescopio (mantener pulsado)",
+        "summary": "Mover telescopio (repetir cada <1 s)",
+        "description": "Paro de seguridad: si no se repite la petición en PISERVER_TELESCOPE_MOTION_TIMEOUT segundos (1 s), la montura se para sola.",
         "tags": ["Telescopio"],
         "requestBody": {
           "content": {"application/json": {"schema": {
@@ -301,7 +344,7 @@
     },
     "/api/recordings": {
       "get": {
-        "summary": "Lista de grabaciones",
+        "summary": "Lista de grabaciones AVI e instantáneas FITS",
         "tags": ["Grabación"],
         "responses": {"200": {"description": "Archivos disponibles"}}
       }

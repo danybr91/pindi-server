@@ -19,9 +19,10 @@ sistema sin hardware real, en Docker o de forma nativa.
 ```
 
 - El **video en vivo** llega como BLOB MJPEG de la propiedad `CCD1` por la misma
-  conexión INDI (TCP 7624). El navegador hace polling de frames individuales via
-  `GET /stream/frame` (JPEG por request, sin conexión persistente). También
-  existe `/stream/mjpeg` (multipart) como endpoint alternativo.
+  conexión INDI (TCP 7624). El navegador pide frames uno tras otro con
+  `GET /stream/frame?next=1` (el servidor responde en cuanto llega un frame
+  nuevo, sin duplicados). También existe `/stream/mjpeg` (multipart) para
+  clientes externos como VLC.
 - El **control de la cámara** (exposición, gain, offset, binning, frame, tipo de
   frame, temperatura, streaming, instantánea FITS) son propiedades INDI estándar.
 - El **control del telescopio** (movimiento, velocidad de slew, goto RA/Dec,
@@ -47,21 +48,23 @@ docker compose up --build
 Crea dos servicios:
 - `indiserver`: `indiserver -p 7624 indi_simulator_ccd indi_simulator_telescope`
   (la app lo usa por la red interna del compose).
-- `app`: la interfaz web (puerto 8080), con los volúmenes `./recordings` y `./logs`.
+- `app`: la interfaz web (puerto 8080, servida con waitress), con los volúmenes
+  `./recordings`, `./logs` y `./data` (ajustes guardados).
+
+Con podman: `podman-compose down && podman-compose up --build -d`.
 
 ## Instalación y arranque (nativo)
 
 ```bash
-sudo apt install -y indi-bin python3-flask
+sudo apt install -y indi-bin python3-flask python3-waitress
 # opcional, para una imagen de prueba nítida en el simulador:
 # sudo apt install -y xplanet
+indiserver -p 7624 indi_simulator_ccd indi_simulator_telescope &
 python3 app.py
 ```
 
-En ejecución nativa la app **lanza su propio `indiserver`** con `INDI_DRIVERS`
-(config por defecto: los dos simuladores) si no hay ninguno escuchando en
-`INDI_HOST:INDI_PORT` (127.0.0.1:7624). El log del indiserver queda en
-`logs/indiserver.log`.
+La app **no lanza** `indiserver`: se conecta a uno que ya esté escuchando en
+`INDI_HOST:INDI_PORT` (127.0.0.1:7624) y reconecta sola si se reinicia.
 
 ### Producción (Raspberry Pi)
 
@@ -104,53 +107,88 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 |---|---|---|
 | `HOST` / `PORT` | `0.0.0.0` / `8080` | servidor web |
 | `INDI_HOST` / `INDI_PORT` | `127.0.0.1` / `7624` | servidor INDI |
-| `PISERVER_INDI_DRIVERS` | `indi_simulator_ccd,indi_simulator_telescope` | drivers separados por comas si la app lanza indiserver (p. ej. añadir `indi_simulator_dome`) |
-| `PISERVER_AUTO_START_INDISERVER` | automático | `1` si `INDI_HOST` es local; forzar `0`/`1` |
-| `PISERVER_CAMERA_DEVICE` | `CCD Simulator` | nombre del dispositivo de cámara |
-| `PISERVER_TELESCOPE_DEVICE` | `Telescope Simulator` | nombre del dispositivo de montura |
+| `PISERVER_WEB_THREADS` | `12` | hilos de waitress (cada navegador ocupa 2) |
+| `PISERVER_API_TOKEN` | vacío | si se define, la API/video/descargas piden este token |
+| `PISERVER_DATA_DIR` | `data` | ajustes guardados (`settings.json`) |
+| `PISERVER_TELESCOPE_MOTION_TIMEOUT` | `1.0` | s sin latido tras los que se para un movimiento manual |
+| `PISERVER_CAMERA_DEVICE` | `CCD Simulator` | cámara por defecto (la elegida en la web se recuerda) |
+| `PISERVER_TELESCOPE_DEVICE` | `Telescope Simulator` | montura por defecto (la elegida en la web se recuerda) |
 | `PISERVER_STREAM_EXPOSURE` | `0.1` | exposición por frame del streaming (s) |
 | `PISERVER_STREAM_FPS_LIMIT` | `30` | límite de fps del preview (`LIMITS_PREVIEW_FPS`) |
-| `PISERVER_SNAPSHOT_EXPOSURE` | `1.0` | exposición de la instantánea (s) |
+| `PISERVER_SNAPSHOT_EXPOSURE` | `1.0` | exposición de la instantánea por defecto (s) |
 | `PISERVER_RECORDINGS_DIR` | `recordings` | carpeta de grabaciones e instantáneas |
 | `PISERVER_TELESCOPE_RATE` | `FIND` | tasa de slew por defecto |
 
 ## Uso
 
+La web recibe el estado por un único canal de eventos (`/api/events`, SSE): no
+hace sondeos periódicos. Los ajustes elegidos (dispositivos, exposiciones, gain,
+offset, binning, velocidad del telescopio) se guardan en `data/settings.json` y
+se re-aplican al conectar.
+
 ### Cámara
-- **Conectar** (▶): envía `CONNECTION → CONNECT` y auto-inicia el streaming.
-  El botón cambia a ⏹ al desconectar.
-- **Vista previa** (📷): activa/desactiva el stream. Se ilumina en verde
-  cuando está activo. Al iniciar se fuerza el encoder **MJPEG**
-  (`CCD_STREAM_ENCODER`), se ajusta `STREAMING_EXPOSURE` y el límite de fps,
-  y se arranca `CCD_VIDEO_STREAM → STREAM_ON`. Los frames llegan como BLOB
-  `CCD1` (`.stream_jpg`).
-- **Ajustes**: exposición (stream y captura), brillo → `CCD_GAIN`, contraste →
-  `CCD_OFFSET`, binning → `CCD_BINNING`, tipo de frame → `CCD_FRAME_TYPE`,
-  resolución → `CCD_FRAME`, temperatura → `CCD_TEMPERATURE`. Cualquier otra
-  propiedad del driver se puede manejar desde el panel "Propiedades INDI".
-- **Instantánea**: detiene el stream, expone (`CCD_EXPOSURE`) y guarda el FITS
-  recibido en `recordings/`.
-- **Ajustes de vista** (brillo/contraste/gamma/saturación) son solo del navegador
-  (canvas + filtros) y no afectan a la imagen grabada.
+- **Conectar** (▶): envía `CONNECTION → CONNECT`, registra los BLOBs y
+  auto-inicia el streaming (también si el driver ya estaba conectado).
+- **Vista previa** (📷): activa/desactiva el stream. Al iniciar se fuerza el
+  encoder **MJPEG** (`CCD_STREAM_ENCODER`), se ajusta `STREAMING_EXPOSURE` y el
+  límite de fps, y se arranca `CCD_VIDEO_STREAM → STREAM_ON`. Los frames llegan
+  como BLOB `CCD1` (`.stream_jpg`).
+- **Ajustes**: exposición de captura y de stream (campo numérico con valores
+  rápidos de 1 ms a 300 s), gain, offset, binning, tipo de frame, temperatura.
+- **Exposición de captura**: en INDI escribir `CCD_EXPOSURE` *inicia* una
+  exposición, así que el ajuste se guarda en la app y solo se envía al capturar.
+
+### Vídeo
+- Superpuesto: fps reales, resolución, antigüedad del frame, temperatura del
+  sensor y último mensaje del driver.
+- **Histograma** (luminancia, escala log) con las marcas de negro/blanco.
+- **Niveles** negro/blanco + gamma, brillo, contraste y saturación. **Auto-estirar**
+  ajusta negro/blanco al histograma (una vez o en continuo). Todo es solo del
+  navegador: no afecta a lo grabado.
+- **Zoom** (rueda o botones, arrastrar para desplazar), **retícula** y
+  **pantalla completa**.
+- **Modo nocturno** (☾): toda la interfaz en rojo para no perder la adaptación
+  a la oscuridad.
+
+### Grabación y capturas
+- **Grabar**: AVI/MJPEG (reproducible en VLC) con los FPS reales medidos.
+- **Instantánea**: se ejecuta en segundo plano con cuenta atrás (la que da el
+  driver en `CCD_EXPOSURE`) y se puede **cancelar** (`CCD_ABORT_EXPOSURE`). Pausa
+  el stream, guarda el FITS en `recordings/` y lo reanuda.
+- La lista permite descargar o borrar videos e instantáneas.
 
 ### Telescopio
-- Cruceta táctil (mantener pulsado): `TELESCOPE_MOTION_NS` / `TELESCOPE_MOTION_WE`.
-- Velocidad: `TELESCOPE_SLEW_RATE` (GUIDE/CENTERING/FIND/MAX).
-- **Goto**: `EQUATORIAL_EOD_COORD` (RA en horas, DEC en grados).
+- Cruceta (mantener pulsado): `TELESCOPE_MOTION_NS` / `TELESCOPE_MOTION_WE`.
+  **Paro de seguridad**: mientras está pulsado, la web repite la orden cada
+  300 ms; si el servidor deja de recibirla 1 s (red caída, pestaña cerrada,
+  dedo que se escapa del botón) para la montura él solo.
+- Velocidad: `TELESCOPE_SLEW_RATE` (GUIDE/CENTERING/FIND/MAX), sincronizada
+  con la montura.
+- **Goto**: `EQUATORIAL_EOD_COORD`. Acepta `05:35:17` / `-05:23:28` o
+  decimales, y un catálogo de objetos Messier y estrellas brillantes (J2000,
+  precesados a la fecha).
+- Posición RA/Dec y Alt/Az (de `HORIZONTAL_COORD` o calculada con
+  `GEOGRAPHIC_COORD`); aviso mientras hay un goto en curso.
 - **Tracking**: `TELESCOPE_TRACK_STATE`. **Abortar**: `TELESCOPE_ABORT_MOTION`.
-- La posición RA/Dec se consulta y se muestra formateada (HH:MM:SS / ±DD:MM:SS).
 
-### Grabación
-- Botón **Iniciar** (requiere imagen de cámara) graba los frames MJPEG a un
-  AVI/MJPEG (reproducible en VLC). **Detener** cierra el contenedor y rellena el
-  índice `idx1`. La lista permite descargar o borrar los archivos.
+### Propiedades INDI
+Panel genérico para cualquier driver: propiedades agrupadas como en el driver,
+un control por elemento, estado en color (Idle/Ok/Busy/Alert), solo lectura
+desactivada y filtro por nombre.
+
+### Acceso
+Por defecto la API es abierta (red local de confianza). Con
+`PISERVER_API_TOKEN=...` la web pide el token una vez y lo guarda en una cookie;
+los scripts pueden usar la cabecera `X-Api-Token`.
 
 ## API (resumen)
 
 | Método y ruta | Descripción |
 |---|---|
 | `GET /` | Interfaz web |
-| `GET /api/status` | Estado global (INDI, cámara, telescopio, grabación) |
+| `GET /api/status` | Estado global (INDI, cámara, telescopio, grabación, dispositivos) |
+| `GET /api/events` | Canal SSE: eventos `status`, `log`, `recordings` |
+| `POST /api/login` | `{token}` → cookie de acceso (si hay `PISERVER_API_TOKEN`) |
 | `GET /api/devices` | Dispositivos y propiedades INDI |
 | `GET/POST /api/device/<dev>/<prop>` | Leer / enviar una propiedad `{values:{...}}` |
 | `GET /api/camera/status` | Estado y ajustes de la cámara |
@@ -158,18 +196,20 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 | `POST /api/camera/stream/start` / `stop` | Arrancar / parar el streaming |
 | `POST /api/camera/settings` | Cambiar ajustes `{gain, offset, exposure, ...}` |
 | `POST /api/camera/property` | Ajuste genérico `{name, value}` (rutea al setter INDI correcto) |
-| `POST /api/camera/snapshot` | Captura FITS `{exposure}` |
+| `POST /api/camera/snapshot` | Lanza una captura FITS en segundo plano `{exposure}` |
+| `GET /api/camera/capture` | Estado de la captura (cuenta atrás, fichero, error) |
+| `POST /api/camera/snapshot/abort` | Cancela la captura |
 | `GET /stream/mjpeg` | Stream MJPEG multipart (alternativo) |
-| `GET /stream/frame` | Último frame como JPEG individual (usado por el navegador) |
+| `GET /stream/frame` | Último frame como JPEG; con `?next=1` espera al siguiente (usado por el navegador) |
 | `GET /api/telescope/status` | Estado del telescopio |
 | `GET /api/telescope/position` | RA/Dec y estado |
-| `POST /api/telescope/move` | `{dir: north\|south\|east\|west}` |
+| `POST /api/telescope/move` | `{dir: north\|south\|east\|west}`; repetir cada <1 s o se para |
 | `POST /api/telescope/stop` / `abort` | Parar movimiento / abortar slew |
 | `POST /api/telescope/rate` | `{rate: GUIDE\|CENTERING\|FIND\|MAX}` |
 | `POST /api/telescope/goto` | `{ra: horas, dec: grados}` |
 | `POST /api/telescope/tracking` | `{on: true/false}` |
 | `POST /api/record/start` / `stop` | Iniciar / detener grabación |
-| `GET /api/recordings` | Lista de grabaciones |
+| `GET /api/recordings` | Lista de grabaciones (AVI) e instantáneas (FITS) |
 | `DELETE /api/recordings/<name>` | Borrar grabación |
 | `GET /recordings/<name>` | Descargar grabación |
 | `GET /api/logs` | Últimas 500 líneas del log (`?level=ERROR`) |
@@ -177,16 +217,15 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 ## Registro de errores
 
 Todo se escribe en `logs/pi-telescope.log` (rotación 2 MB, 3 históricos) y en
-consola. La app también registra el log del `indiserver` en
-`logs/indiserver.log` cuando lo lanza ella. Consultable por la web (panel Log) o
-`GET /api/logs`.
+consola. Consultable por la web (panel Log, incluye errores de JavaScript del
+navegador) o `GET /api/logs`.
 
 ## Estructura
 
 ```
-app.py            API REST + /stream/mjpeg
+app.py            API REST, eventos SSE y video
 config.py         configuración (INDI, cámara, montura, grabación)
-servers.py        lanzador de indiserver (solo si hace falta)
+persist.py        ajustes del usuario guardados en data/settings.json
 indi.py           cliente INDI en Python puro (TCP + XML expat)
 camera.py         control de la cámara CCD por INDI (stream por BLOB)
 telescope.py      control de la montura por INDI

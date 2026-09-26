@@ -25,16 +25,17 @@ Navegador ──► Flask (app.py) ──► INDIClient (indi.py) ──► indi
 
 | Archivo | Responsabilidad |
 |---|---|
-| `app.py` | Flask app: API REST + streaming MJPEG. Punto de entrada (`python3 app.py`). |
+| `app.py` | Flask app: API REST, canal SSE `/api/events`, video, token opcional. Punto de entrada (`python3 app.py`). |
 | `indi.py` | Cliente INDI puro Python: TCP + parser XML expat incremental. Almacén de dispositivos/propiedades. Reconexión automática. |
 | `config.py` | Configuración vía variables de entorno (prefijo `PISERVER_`). |
+| `persist.py` | Ajustes del usuario en `DATA_DIR/settings.json` (escritura atómica). |
 | `camera.py` | `CameraController`: conexión, streaming (BLOB CCD1), ajustes, snapshot FITS, watchdog de stream. |
 | `telescope.py` | `TelescopeController`: conexión, movimiento, slew rate, goto RA/DEC, tracking. |
 | `recording.py` | `AVIRecorder` (RIFF puro, sin ffmpeg) + `RecordingManager`. |
 | `log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
 | `entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
 | `gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
-| `static/index.html` | Interfaz web (español, vanilla JS, sin build). ~720 líneas. |
+| `static/index.html` | Interfaz web (español, vanilla JS, sin build). Estado por SSE (`/api/events`); video: `<img>` + long-polling de `/stream/frame?next=1`. |
 | `static/docs.html` | Swagger UI para documentación de la API. |
 
 ## Cómo ejecutar
@@ -52,14 +53,20 @@ python3 app.py
 ## Cómo testear
 
 ```bash
+# Se ejecutan dentro del contenedor de la app:
+#   podman-compose down && podman-compose up --build -d
+#   podman exec pindi-server_app_1 python3 tests/<test>.py
+
 # Tests unitarios (no necesitan indiserver)
 python3 tests/test_indi_parser.py
+python3 tests/test_camera.py
 python3 tests/test_telescope.py
 python3 tests/test_avi_writer.py
 python3 tests/test_smoke_app.py
 
 # Test de integración (necesita indiserver corriendo)
 python3 tests/test_integration.py
+python3 tests/test_camera_sim.py
 ```
 
 No hay framework de tests (pytest/unittest). Tests escritos como scripts
@@ -87,13 +94,35 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 - Listeners: `add_property_listener(cb(device, prop))` y `add_message_listener(cb(device, text))`
 - Envío: `set_switch()`, `set_number()`, `set_text()`, `enable_blob()`
 - BLOBs: llamar `enable_blob(device, name, "Also")` después de conectar para recibir video.
+  El cliente recuerda los registros y los re-envía tras reconectar con indiserver.
+- `properties(device)`: copia segura de las propiedades; no iterar `devices[...]` desde otros hilos.
+- `wait_property(..., state=, check=)`: espera con condición (ej: `check=lambda p: p.switch("CONNECT")`).
+- No hay reconexión por inactividad: un indiserver sin actividad puede estar callado mucho tiempo.
+- El parser escanea con `find("<")` y se reanuda entre `feed()`: los BLOB de varios MB se procesan en ms.
 
 ### CameraController (camera.py)
-- Al conectar: auto-inicia streaming, fuerza encoder MJPEG, ajusta exposición.
+- Al conectar (también si el driver ya estaba conectado): registra BLOBs, auto-inicia
+  streaming, fuerza encoder MJPEG, aplica `stream_exposure` (último valor elegido).
+- `CCD_EXPOSURE` inicia una exposición en INDI: `set_exposure()` solo guarda
+  `snapshot_exposure`; se envía al driver en `snapshot()`.
+- `CCD1` transporta frames (`.stream_jpg`) y capturas (`.fits`): se separan por `format`.
+  Solo los frames van a `latest_frame` y a los `frame_listeners`.
+- Operaciones (`connect`, `disconnect`, `start/stop/restart_stream`, `snapshot`,
+  `set_device`) llevan `@_exclusive`: un `RLock` con timeout ("Cámara ocupada").
+  El watchdog solo actúa si el lock está libre.
+- Capturas: `start_snapshot()` lanza un hilo; `capture_status()` da la cuenta
+  atrás; `abort_snapshot()` cancela. `snapshot()` es la versión síncrona.
+- Ajustes guardados por dispositivo (`persist`, clave `camera:<device>`):
+  exposiciones, gain, offset, binning; se re-aplican al conectar.
 - Watchdog: si el stream no entrega frames en 5s, lo reinicia automáticamente (máx 5 veces).
-- `_re_enable_blobs()`: registra BLOBs por el par exacto (device, name), no con comodines.
+- `_enable_blobs()`: registra BLOBs por el par exacto (device, name), no con comodines.
+  Solo envía (no bloquea): se llama también desde el listener al pasar a conectado.
+- Los listeners corren en el hilo de red INDI: nunca bloquear ni esperar propiedades en ellos.
 
 ### TelescopeController (telescope.py)
+- Paro de seguridad: `move()` hay que repetirlo (<`TELESCOPE_MOTION_TIMEOUT`); un hilo
+  para la montura si no llega el latido. Repetir la misma dirección no reenvía a INDI.
+- Alt/Az: `HORIZONTAL_COORD` si existe; si no, calculado con `GEOGRAPHIC_COORD`.
 - Resolución flexible de nombres de elementos INDI (estándar, sufijos, etiquetas).
 - Tasas de slew: normaliza a rango ordinal (GUIDE=1, CENTERING=2, FIND=3, MAX=4).
 
@@ -117,6 +146,10 @@ Todas las variables se sobrescriben por entorno con prefijo `PISERVER_`:
 | `PISERVER_RECORDINGS_DIR` | `recordings` | Carpeta de grabaciones |
 | `PISERVER_TELESCOPE_RATE` | `FIND` | Tasa slew por defecto |
 | `PISERVER_PORT` | `8080` | Puerto del servidor web |
+| `PISERVER_WEB_THREADS` | `12` | Hilos de waitress (cada navegador ocupa 2) |
+| `PISERVER_API_TOKEN` | vacío | Token de acceso (vacío = API abierta) |
+| `PISERVER_DATA_DIR` | `data` | Ajustes persistentes |
+| `PISERVER_TELESCOPE_MOTION_TIMEOUT` | `1.0` | Paro de seguridad del movimiento manual (s) |
 
 ## Docker
 
