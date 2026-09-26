@@ -8,6 +8,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# sin INDI: un puerto cerrado para que el test no dependa del entorno
+# (dentro del contenedor INDI_HOST apunta a un indiserver real)
+os.environ["INDI_HOST"] = "127.0.0.1"
+os.environ["INDI_PORT"] = "1"
+import tempfile  # noqa: E402
+os.environ["PISERVER_RECORDINGS_DIR"] = tempfile.mkdtemp()
+
 
 def main():
     import app
@@ -55,7 +62,27 @@ def main():
         pass
     print("OK: generador /stream/mjpeg cierra con el stream apagado")
 
-    # errores de API sin dispositivo
+    # /stream/frame: 204 sin streaming, JPEG con streaming
+    assert client.get("/stream/frame").status_code == 204
+    app.cam.streaming = True
+    r = client.get("/stream/frame")
+    assert r.status_code == 200 and r.mimetype == "image/jpeg", r.status_code
+    app.cam.streaming = False
+    print("OK: /stream/frame")
+
+    # ajustes: la exposición de captura se guarda sin enviar nada a INDI
+    r = client.post("/api/camera/settings", json={"exposure": 2.5})
+    assert r.status_code == 200 and app.cam.status()["exposure"] == 2.5, r.get_json()
+    r = client.post("/api/camera/settings", json={"no_existe": 1})
+    assert r.status_code == 400
+    print("OK: /api/camera/settings")
+
+    # log desde el navegador con nivel inválido no rompe
+    r = client.post("/api/logs", json={"level": "BASIC_FORMAT", "msg": "x"})
+    assert r.status_code == 200
+    print("OK: POST /api/logs")
+
+        # errores de API sin dispositivo
     r = client.post("/api/camera/connect")
     assert r.status_code == 400 and r.get_json()["ok"] is False
     print("POST /api/camera/connect -> 400")
