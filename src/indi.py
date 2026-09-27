@@ -1189,6 +1189,34 @@ class INDIClient:
         with self._lock:
             return sorted(self.devices)
 
+    def wait_devices(self, timeout=30.0, ready_timeout=15.0):
+        """Espera a que indiserver anuncie dispositivos y sus drivers terminen de cargar.
+
+        Al conectar, indiserver define las propiedades de cada driver poco a
+        poco. Un dispositivo está listo cuando ha llegado su ``DRIVER_INFO``
+        (con la interfaz que implementa, necesaria para saber si es una
+        cámara o una montura).
+
+        Parameters
+        ----------
+        timeout : float, optional
+            Espera máxima (s) a que aparezca el primer dispositivo.
+        ready_timeout : float, optional
+            Espera máxima (s), después, a que todos tengan ``DRIVER_INFO``.
+
+        Returns
+        -------
+        list[str]
+            Los dispositivos conocidos al terminar la espera (puede estar
+            vacía si indiserver no tiene ninguno).
+        """
+        with self._cond:
+            if self._cond.wait_for(lambda: self.devices, timeout):
+                self._cond.wait_for(
+                    lambda: all("DRIVER_INFO" in props for props in self.devices.values()),
+                    ready_timeout)
+            return sorted(self.devices)
+
     def wait_property(self, device, name, state=None, timeout=None, check=None):
         """Espera a que exista una propiedad (y opcionalmente cumpla una condición).
 

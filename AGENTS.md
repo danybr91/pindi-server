@@ -108,6 +108,8 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   El cliente recuerda los registros y los re-envía tras reconectar con indiserver.
 - `properties(device)`: copia segura de las propiedades; no iterar `devices[...]` desde otros hilos.
 - `wait_property(..., state=, check=)`: espera con condición (ej: `check=lambda p: p.switch("CONNECT")`).
+- `wait_devices()`: espera a que indiserver anuncie los dispositivos y llegue su `DRIVER_INFO`
+  (al arrancar, `app._select_devices` elige cámara y montura con el resultado).
 - No hay reconexión por inactividad: un indiserver sin actividad puede estar callado mucho tiempo.
 - El parser escanea con `find("<")` y se reanuda entre `feed()`: los BLOB de varios MB se procesan en ms.
 

@@ -6,6 +6,8 @@ Uso: python3 tests/test_indi_parser.py  (desde la raíz del proyecto)
 import base64
 import os
 import sys
+import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
@@ -98,6 +100,23 @@ def test_wait_property_and_del():
     assert c.list_devices() == []
 
 
+def test_wait_devices():
+    # sin dispositivos: expira y devuelve la lista vacía
+    assert INDIClient(host="127.0.0.1", port=1).wait_devices(timeout=0.1) == []
+    # driver sin DRIVER_INFO: espera ready_timeout y devuelve lo que hay
+    c = _build_store()
+    t0 = time.monotonic()
+    assert c.wait_devices(timeout=1, ready_timeout=0.2) == ["CCD"]
+    assert time.monotonic() - t0 >= 0.2
+    # DRIVER_INFO llega desde otro hilo (el de red): despierta sin esperar al timeout
+    info = (b'<defTextVector device="CCD" name="DRIVER_INFO" state="Idle" perm="ro">'
+            b'<defText name="DRIVER_INTERFACE">2</defText></defTextVector>')
+    threading.Timer(0.1, lambda: [c._handle_message(m) for m in _feed_parser([info])]).start()
+    t0 = time.monotonic()
+    assert c.wait_devices(timeout=1, ready_timeout=5) == ["CCD"]
+    assert time.monotonic() - t0 < 2
+
+
 class _CaptureClient(INDIClient):
     def __init__(self):
         super().__init__(host="127.0.0.1", port=1)
@@ -126,5 +145,6 @@ if __name__ == "__main__":
     test_parser_concatenated_and_split()
     test_store_updates_and_blobs()
     test_wait_property_and_del()
+    test_wait_devices()
     test_command_xml()
     print("OK: todos los tests del cliente INDI")

@@ -84,32 +84,16 @@ logger.info(
     config.TELESCOPE_DEVICE,
 )
 
-def _auto_detect_devices():
-    """Espera a que INDI tenga dispositivos y auto-detecta cámara/telescopio.
+def _select_devices():
+    """Elige la cámara y la montura cuando INDI ha cargado los drivers.
 
-    Se ejecuta en un hilo daemon al inicio de la aplicación. Espera
-    (máximo 30s) a que el servidor INDI tenga dispositivos disponibles,
-    luego espera (máximo 15s) a que cada dispositivo reciba DRIVER_INFO
-    (señal de carga completa del driver).
-
-    Si el dispositivo configurado no existe, intenta auto-detectar uno
-    por la interfaz que anuncia su driver (``DRIVER_INFO``) o sus
-    propiedades estándar, nunca por su nombre.
+    Corre en un hilo daemon al arrancar. La espera la hace el cliente INDI
+    (``wait_devices``); aquí solo se decide qué dispositivos usar: el
+    configurado si existe y, si no, el primero cuya interfaz (``DRIVER_INFO``)
+    o propiedades estándar lo identifiquen, nunca por su nombre.
     """
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if indi.list_devices():
-            break
-        time.sleep(0.5)
-    deadline2 = time.monotonic() + 15
-    while time.monotonic() < deadline2:
-        devices = indi.list_devices()
-        all_ready = devices and all(
-            "DRIVER_INFO" in indi.properties(d) for d in devices)
-        if all_ready:
-            break
-        time.sleep(0.3)
-    if cam.device not in indi.list_devices():
+    devices = indi.wait_devices()
+    if cam.device not in devices:
         detected = cam.detect_device()
         if detected:
             cam.set_device(detected)
@@ -124,7 +108,7 @@ def _auto_detect_devices():
             cam.connect()
         except camera.CameraError as exc:
             logger.warning("No se pudo retomar la cámara conectada: %s", exc)
-    if tel.device not in indi.list_devices():
+    if tel.device not in devices:
         detected = tel.detect_device()
         if detected:
             tel.set_device(detected)
@@ -133,7 +117,7 @@ def _auto_detect_devices():
     else:
         logger.info("Telescopio configurado encontrado: %s", tel.device)
 
-threading.Thread(target=_auto_detect_devices, daemon=True, name="auto-detect").start()
+threading.Thread(target=_select_devices, daemon=True, name="select-devices").start()
 
 _PUBLIC_PATHS = {"/", "/api/login", "/api/docs/", "/favicon.ico"}
 
