@@ -330,6 +330,9 @@ def main():
     cam._reapply_live_exposure()
     assert indi.sent[n:] == [("number", DEV, "CCD_CONTROLS", {"Exposure": 32.0})]
     assert cam.set_live_exposure_control() is None and cam.live_exposure() is None
+    import persist
+    persist._data = None  # releer del disco: quitarlo tiene que quedar guardado
+    assert cam.live_exposure() is None, "la marca quitada sigue en settings.json"
     assert _try(lambda: cam.set_live_exposure(100)), "sin control elegido no hay exposición en vivo"
     print("OK: exposición en vivo (control del driver)")
     print("OK: todos los tests de la cámara")

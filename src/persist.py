@@ -13,6 +13,7 @@ Examples
 0.2
 """
 
+import copy
 import json
 import os
 import threading
@@ -47,9 +48,12 @@ def _load():
 
 
 def get(key, default=None):
-    """Devuelve un ajuste guardado, o ``default`` si no existe."""
+    """Devuelve una copia de un ajuste guardado, o ``default`` si no existe."""
+    # Copia: si se devolviera el objeto de la caché, modificarlo (p. ej. un
+    # pop) cambiaría la caché sin escribir el archivo, y update() creería
+    # después que no hay nada nuevo que guardar.
     with _lock:
-        return _load().get(key, default)
+        return copy.deepcopy(_load().get(key, default))
 
 
 def update(**values):
