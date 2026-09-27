@@ -41,6 +41,21 @@ Fallos conocidos:
   JPEG de la cámara tal cual. Para ganar fps, elige una resolución menor en
   `V4L2_SIZE_DISCRETE`.
 
+Exposición en vivo (probado en la Raspberry Pi con una webcam UVC):
+
+- El control es `Image Adjustments` → `Exposure Time, Absolute` (unidades V4L2
+  de 100 µs, rango 1–5000). Márcalo con ☀ y el exposímetro ajusta la
+  exposición sin cortar el vídeo (mayor hueco entre frames 0,18 s).
+- Solo tiene efecto con `MENU002` (Auto Exposure) en **Manual Mode**. El perfil
+  de vídeo de abajo la pone en *Aperture Priority Mode* en cada arranque del
+  vídeo: para usar la exposición en vivo, cambia ese elemento del perfil a
+  Manual Mode.
+- Cambiar `STREAMING_EXPOSURE` reinicia el vídeo y con esta webcam el corte es
+  de ~2 s (10 de 10 reinicios bien).
+- Al cambiar cualquier control de `Image Adjustments`, el driver avisa
+  «Setting INT control White Balance Temperature will fail» si el balance de
+  blancos está en automático: es inofensivo.
+
 Perfil que funciona con una webcam UVC a 1280x720:
 
 | Propiedad | vídeo | captura |
