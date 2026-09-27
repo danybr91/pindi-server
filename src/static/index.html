@@ -48,6 +48,7 @@
     </div>
     <div id="stageMsg">El video aparecerá aquí<br>(conecta la cámara en la pestaña Cámara)</div>
     <div id="roiBox"></div>
+    <div id="focusBox"></div>
     <div id="info" class="ovl" style="display:none"></div>
     <div id="capOvl" class="ovl"></div>
     <div id="drvMsg" class="ovl"></div>
@@ -61,10 +62,13 @@
         <div class="exp-cfg">objetivo <input type="number" id="expLo" min="1" max="93"> –
           <input type="number" id="expHi" min="3" max="95"> %</div>
       </div>
-      <div id="focusOvl" class="ovl" title="Nitidez del centro de la imagen: enfoca buscando el máximo">
-        Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b>
+      <div id="focusOvl" class="ovl" title="Enfoque: haz clic en la imagen para elegir dónde medir (borde, mancha, estrella)">
+        Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b> <span id="focusState"></span>
         <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
+        <button id="focusZoom" title="Aumento de la lupa (píxeles reales del sensor)">×2</button>
         <div class="focus-track"><div id="focusBar"></div></div>
+        <canvas id="focusGraph" width="256" height="48" title="Nitidez en los últimos 30 s: fina = cada medida, gruesa = media, discontinua = mejor"></canvas>
+        <canvas id="focusLoupe" width="256" height="256" title="Lupa: la zona elegida a resolución real"></canvas>
       </div>
     </div>
     <div id="tools">

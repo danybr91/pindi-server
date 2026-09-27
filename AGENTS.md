@@ -43,7 +43,7 @@ desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
 | `docker/gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
 | `src/static/index.html` | Interfaz web (español, sin build): solo marcado. Pestañas Cámara / Telescopio / INDI con grupos `<details>`. |
 | `src/static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
-| `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `exposure.js`: exposímetro (franja objetivo y exposición de stream automática, nunca grabando); `log.js`; `util.js` (`api`, `act`, `store`). |
+| `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `focus.js`: ayuda de enfoque (lupa a resolución real, nitidez en el punto elegido, gráfica); `exposure.js`: exposímetro (franja objetivo y exposición de stream automática, nunca grabando); `log.js`; `util.js` (`api`, `act`, `store`). |
 | `static/docs.html` | Swagger UI para documentación de la API. |
 | `docs/` | `drivers.md` (fallos de drivers concretos y perfiles que los sortean) y capturas del README (`img/`). |
 

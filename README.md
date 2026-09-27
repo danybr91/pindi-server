@@ -15,7 +15,9 @@ montura que tenga driver INDI.
 ## Qué hace
 
 - **Vídeo en vivo** de la cámara, con zoom, retícula, histograma con aviso de
-  saturación, ayuda de enfoque y filtros de vista.
+  saturación y filtros de vista.
+- **Ayuda de enfoque** (◎): lupa con los píxeles reales del sensor en el punto
+  que elijas, y la nitidez de ese punto con su evolución en una gráfica.
 - **Exposímetro** (☀) para Sol, Luna y planetas: indica si el brillo está
   dentro de una franja objetivo y, si se activa, corrige la exposición sola
   (nunca durante una grabación) para que no cambie al pasar nubes.
@@ -115,9 +117,13 @@ reconecta sola si se reinicia.
 1. **Cámara**: elige la cámara y pulsa *Conectar*. El vídeo arranca solo.
 2. **Telescopio**: conecta la montura. Elige un objeto (botones del sistema
    solar o buscador) y pulsa *Ir*.
-3. **Enfoca** con ◎ buscando el valor máximo, y ajusta la exposición con el
-   exposímetro (☀) hasta que el nivel quede en la franja verde.
-4. **Graba** (con duración fija si quieres) o haz una **instantánea**. Los
+3. **Enfoca** con ◎: haz clic en un detalle (el borde del Sol, una mancha, el
+   limbo de un planeta, una estrella), míralo en la lupa a tamaño real y mueve
+   el enfocador despacio hasta el máximo de la gráfica; cuando empiece a bajar,
+   vuelve atrás. La imagen reducida engaña: parece nítida aunque no lo esté.
+4. **Ajusta la exposición** con el exposímetro (☀) hasta que el nivel quede en
+   la franja verde.
+5. **Graba** (con duración fija si quieres) o haz una **instantánea**. Los
    archivos se descargan desde la misma pestaña, uno a uno o en un ZIP.
 
 Para planetas: exposición corta (congela la turbulencia) y varias tandas cortas

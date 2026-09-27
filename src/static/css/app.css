@@ -35,7 +35,7 @@ header h1 { font-size:16px; margin:0; }
          border-radius:6px; display:none; }
 #stage.histo #histo { display:block; }
 /* Exposímetro y enfoque, apilados arriba a la derecha. */
-#meters { position:absolute; top:8px; right:8px; display:flex; flex-direction:column; gap:6px; width:240px; }
+#meters { position:absolute; top:8px; right:8px; display:flex; flex-direction:column; gap:6px; width:272px; }
 #meters .ovl { position:static; pointer-events:auto; display:none; }
 #stage.focus #focusOvl, #stage.exposure #expOvl { display:block; }
 #expState { color:var(--dim); }
@@ -47,6 +47,10 @@ header h1 { font-size:16px; margin:0; }
 #stage.roi { cursor:crosshair; }
 #roiBox { position:absolute; display:none; border:1px dashed #ffd24d; background:rgba(255,210,77,.08); pointer-events:none; }
 #focusOvl button { padding:0 6px; font-size:11px; float:right; }
+#focusGraph, #focusLoupe { display:block; width:100%; margin-top:6px; border-radius:4px; background:rgba(0,0,0,.5); }
+#focusLoupe { image-rendering:pixelated; }
+#focusBox { position:absolute; display:none; border:1px solid #ffd24d; pointer-events:none; }
+#stage.focus { cursor:crosshair; }
 .focus-track { height:6px; background:rgba(255,255,255,.15); border-radius:3px; margin-top:4px; }
 #focusBar { height:100%; width:0; border-radius:3px; }
 #tools { position:absolute; right:8px; bottom:8px; display:flex; gap:4px; }
@@ -168,4 +172,4 @@ details.grp .gcount { color:var(--dim); }
 @media (max-width:900px){ #wrap { grid-template-columns:1fr; height:auto; } #stage{ height:55vh; }
                           #side { border-left:0; } .tab-pane { overflow:visible; }
                           #tabs { position:sticky; top:0; z-index:5; }
-                          #histo { width:160px; height:60px; } #drvMsg { right:8px; bottom:auto; top:36px; } }
+                          #histo { width:160px; height:60px; } #meters { width:200px; } #drvMsg { right:8px; bottom:auto; top:36px; } }

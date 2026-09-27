@@ -1,6 +1,7 @@
 // Vídeo en vivo, zoom/retícula/pantalla completa, filtros de vista e histograma.
-import { $, api, sleep, store } from "./util.js";
+import { $, api, imageRect, sleep, store } from "./util.js";
 import * as exposure from "./exposure.js";
+import * as focus from "./focus.js";
 
 // ======================================================= estado y constantes
 // ---- vídeo ----
@@ -23,10 +24,6 @@ let _bypass = false;
 const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
 const hg = $("histo").getContext("2d");
 let _hist = null;
-
-// ---- enfoque ----
-const fcv = document.createElement("canvas"), fctx = fcv.getContext("2d", { willReadFrequently: true });
-let _bestFocus = 0, _focusTimer = null;
 
 // =============================================================== API pública
 // Estado de la cámara → vídeo y superposiciones (fps, resolución, mensaje).
@@ -70,6 +67,7 @@ async function videoLoop(gen) {
       // así no hay parpadeo entre frames.
       await view.decode().catch(() => {});
       if (old) URL.revokeObjectURL(old);
+      focus.onFrame();
       const now = performance.now();
       _frameTimes.push(now);
       while (_frameTimes.length && now - _frameTimes[0] > 3000) _frameTimes.shift();
@@ -112,12 +110,6 @@ function setStageClass(cls, btn, key, on) {
 // del driver (CCD_STREAM_FRAME): menos datos por frame y, según la cámara,
 // más fps. Se manda en fracciones del frame visible; el servidor lo pasa a
 // píxeles del sensor.
-function imageRect() {
-  // Zona que ocupa la imagen dentro del <img> (object-fit: contain), ya con el zoom.
-  const r = view.getBoundingClientRect(), s = Math.min(r.width / view.naturalWidth, r.height / view.naturalHeight);
-  const w = view.naturalWidth * s, h = view.naturalHeight * s;
-  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
-}
 function roiStart(e) {
   if (e.target.closest("#tools, #meters") || !view.naturalWidth) return;
   _roi = { x: e.clientX, y: e.clientY };
@@ -131,7 +123,7 @@ function roiDraw(e) {
   b.width = Math.abs(e.clientX - _roi.x) + "px"; b.height = Math.abs(e.clientY - _roi.y) + "px";
 }
 function roiEnd(e) {
-  const img = imageRect();
+  const img = imageRect(view);
   const x0 = (Math.min(_roi.x, e.clientX) - img.left) / img.width, y0 = (Math.min(_roi.y, e.clientY) - img.top) / img.height;
   const w = Math.abs(e.clientX - _roi.x) / img.width, h = Math.abs(e.clientY - _roi.y) / img.height;
   _roi = null; $("roiBox").style.display = "none"; setRoiMode(false);
@@ -233,42 +225,6 @@ function setExposureMeter(on) {
   if (!on) exposure.setAuto(false);  // oculto no debe seguir cambiando la exposición
 }
 
-// ---- enfoque ----
-// Nitidez del centro de la imagen a resolución completa (256×256 px): media
-// del cuadrado del gradiente (Tenengrad) dividida por el brillo medio, para que
-// un cambio de brillo no parezca un cambio de enfoque. Solo tiene sentido
-// comparado: se enfoca buscando el máximo, que se muestra como referencia.
-function focusMetric() {
-  if (!_videoOn || !view.naturalWidth) return null;
-  const s = Math.min(256, view.naturalWidth, view.naturalHeight);
-  fcv.width = fcv.height = s;
-  fctx.drawImage(view, (view.naturalWidth - s) / 2, (view.naturalHeight - s) / 2, s, s, 0, 0, s, s);
-  const d = fctx.getImageData(0, 0, s, s).data, lum = new Float32Array(s * s);
-  let sum = 0;
-  for (let i = 0, p = 0; p < lum.length; i += 4, p++) { lum[p] = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; sum += lum[p]; }
-  let g = 0;
-  for (let y = 1; y < s - 1; y++) for (let x = 1; x < s - 1; x++) {
-    const p = y * s + x, gx = lum[p + 1] - lum[p - 1], gy = lum[p + s] - lum[p - s];
-    g += gx * gx + gy * gy;
-  }
-  return g / ((s - 2) * (s - 2)) / (sum / lum.length + 1);
-}
-function updateFocus() {
-  const v = focusMetric();
-  if (v == null) { $("focusOvl").textContent = "Enfoque: sin imagen"; return; }
-  _bestFocus = Math.max(_bestFocus, v);
-  const pct = _bestFocus ? v / _bestFocus : 0;
-  $("focusVal").textContent = v.toFixed(1);
-  $("focusBest").textContent = _bestFocus.toFixed(1);
-  $("focusBar").style.width = (pct * 100).toFixed(0) + "%";
-  $("focusBar").style.background = pct > 0.95 ? "var(--ok)" : pct > 0.8 ? "var(--warn)" : "var(--bad)";
-}
-function setFocus(on) {
-  stage.classList.toggle("focus", on); $("tFocus").classList.toggle("active", on);
-  clearInterval(_focusTimer); _focusTimer = on ? setInterval(updateFocus, 300) : null;
-  _bestFocus = 0;
-}
-
 // =================================================== inicialización (inline)
 // ---- zoom / retícula / pantalla ----
 $("zIn").onclick = () => { zoom = Math.min(16, zoom * 1.5); panX *= 1.5; panY *= 1.5; applyZoom(); };
@@ -282,7 +238,8 @@ stage.addEventListener("wheel", e => {
 // El arrastre sobre la imagen recorta (modo ROI) o desplaza (con zoom).
 stage.addEventListener("pointerdown", e => {
   if (stage.classList.contains("roi")) return roiStart(e);
-  if (zoom <= 1 || e.target.closest("#tools, #meters")) return;
+  if (e.target.closest("#tools, #meters")) return;
+  if (zoom <= 1) { if (focus.isOn()) focus.pick(e); return; }
   _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
 });
 stage.addEventListener("pointermove", e => {
@@ -316,8 +273,6 @@ $("vAuto").onclick = () => { _hist = computeHist(); autoStretch(); drawHist(); }
 Object.entries(store.get("view", {})).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
 applyFilters();
 
-// ---- histograma y enfoque ----
+// ---- histograma y exposímetro ----
 setInterval(refreshHist, 700);
-$("tFocus").onclick = () => setFocus(!stage.classList.contains("focus"));
 $("tExp").onclick = () => setExposureMeter(!stage.classList.contains("exposure"));
-$("focusReset").onclick = () => { _bestFocus = 0; };

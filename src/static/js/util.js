@@ -46,6 +46,15 @@ export const act = (fn, errEl) => async function(...a) {
   try { await fn.apply(this, a); } catch (e) { if (errEl) { errEl.textContent = e.message; errEl.classList.add("err"); } }
 };
 
+// Zona que ocupa la imagen dentro de un <img> con object-fit: contain (ya con
+// el zoom aplicado), en coordenadas de la ventana. null sin imagen.
+export function imageRect(img) {
+  if (!img.naturalWidth) return null;
+  const r = img.getBoundingClientRect(), s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  const w = img.naturalWidth * s, h = img.naturalHeight * s;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+}
+
 export function setBadge(el, cls, text) { el.textContent = text; el.className = "badge " + cls; }
 
 // Rellena un <select> solo si cambian las opciones, y nunca mientras el
