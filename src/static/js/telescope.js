@@ -9,6 +9,7 @@ let _telDir = null, _telBeat = null;
 function telMove(dir) {
   telStopMove(false);
   _telDir = dir;
+  $("telHalt").disabled = false;
   const send = () => api("POST", "/api/telescope/move", { dir }).catch(() => {});
   send(); _telBeat = setInterval(send, 300);
 }
@@ -18,7 +19,11 @@ export function telStopMove(sendStop = true) {
   _telDir = null;
 }
 document.querySelectorAll(".pad button[data-dir]").forEach(btn => {
-  btn.addEventListener("pointerdown", e => { e.preventDefault(); btn.setPointerCapture(e.pointerId); telMove(btn.dataset.dir); });
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}  // soltar fuera del botón también para
+    telMove(btn.dataset.dir);
+  });
   ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, () => telStopMove()));
   btn.addEventListener("contextmenu", e => e.preventDefault());
 });
@@ -126,6 +131,9 @@ export function update(s) {
   $("telTrack").classList.toggle("active", tel.tracking === "On");
   if (tel.rate && tel.rate[0] && document.activeElement !== $("rate")) $("rate").value = tel.rate[0];
   const moving = tel.moving || [];
+  // Parar solo tiene sentido si algo se mueve (goto o cruceta): en reposo se
+  // apaga. _telDir cubre el instante antes de que el servidor lo confirme.
+  $("telHalt").disabled = !tel.connected || !(slewing || moving.length || _telDir);
   document.querySelectorAll(".pad button[data-dir]").forEach(b =>
     b.classList.toggle("moving", moving.includes(b.dataset.dir)));
   $("cRa").textContent = pos ? pos.ra : "--";

@@ -85,6 +85,7 @@ button.icon { font-size:18px; line-height:1; }
    conectar/desconectar y fácil de acertar a oscuras. */
 .pad .halt { background:var(--bad); border-color:var(--bad); color:#fff; font-size:24px; }
 .pad .halt:hover { color:#fff; filter:brightness(1.15); }
+.pad .halt:disabled { background:var(--panel2); border-color:var(--line); color:var(--dim); opacity:1; filter:none; }
 /* goto: cuerpos del sistema solar y resultados de búsqueda */
 .chips { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
 .chips button { padding:3px 8px; font-size:12px; }
