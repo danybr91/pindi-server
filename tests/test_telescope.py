@@ -6,7 +6,7 @@ Uso: python3 tests/test_telescope.py  (desde la raíz del proyecto)
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 import tempfile  # noqa: E402
 

@@ -30,8 +30,9 @@ import os
 import threading
 from logging.handlers import RotatingFileHandler
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-"""str: Directorio donde se almacenan los ficheros de log."""
+LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+"""str: Directorio donde se almacenan los ficheros de log (``logs/`` en la raíz
+del proyecto, junto a ``data/`` y ``recordings/``; el código está en ``src/``)."""
 
 LOG_FILE = os.path.join(LOG_DIR, "pi-telescope.log")
 """str: Ruta completa del fichero principal de logs."""

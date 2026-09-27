@@ -10,7 +10,7 @@ llega como BLOB MJPEG de la propiedad `CCD1` por la misma conexión INDI.
 ## Arquitectura
 
 ```
-Navegador ──► Flask (app.py) ──► INDIClient (indi.py) ──► indiserver:7624
+Navegador ──► Flask (src/app.py) ──► INDIClient (src/indi.py) ──► indiserver:7624
                   │                      │                      ├─ indi_simulator_ccd
                   │                      │                      └─ indi_simulator_telescope
                   ▼
@@ -23,21 +23,25 @@ Navegador ──► Flask (app.py) ──► INDIClient (indi.py) ──► indi
 
 ## Archivos clave
 
+El código está en `src/` (se ejecuta con `python3 src/app.py` desde la raíz);
+`data/`, `recordings/` y `logs/` van en la raíz del proyecto aunque se lance
+desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
+
 | Archivo | Responsabilidad |
 |---|---|
-| `app.py` | Flask app: API REST, canal SSE `/api/events`, video, token opcional. Punto de entrada (`python3 app.py`). |
-| `indi.py` | Cliente INDI puro Python: TCP + parser XML expat incremental. Almacén de dispositivos/propiedades. Reconexión automática. |
-| `config.py` | Configuración vía variables de entorno (prefijo `PISERVER_`). |
-| `persist.py` | Ajustes del usuario en `DATA_DIR/settings.json` (escritura atómica). |
-| `camera.py` | `CameraController`: conexión, streaming (BLOB CCD1), ajustes, snapshot FITS, watchdog de stream. |
-| `telescope.py` | `TelescopeController`: conexión, movimiento, slew rate, goto RA/DEC, tracking. |
-| `recording.py` | `AVIRecorder` (RIFF puro, sin ffmpeg) + `RecordingManager`. |
-| `log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
-| `entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
-| `gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
-| `static/index.html` | Interfaz web (español, sin build): solo marcado. Pestañas Cámara / Telescopio / INDI con grupos `<details>`. |
-| `static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
-| `static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `log.js`; `util.js` (`api`, `act`, `store`). |
+| `src/app.py` | Flask app: API REST, canal SSE `/api/events`, video, token opcional. Punto de entrada (`python3 src/app.py`). |
+| `src/indi.py` | Cliente INDI puro Python: TCP + parser XML expat incremental. Almacén de dispositivos/propiedades. Reconexión automática. |
+| `src/config.py` | Configuración vía variables de entorno (prefijo `PISERVER_`). |
+| `src/persist.py` | Ajustes del usuario en `DATA_DIR/settings.json` (escritura atómica). |
+| `src/camera.py` | `CameraController`: conexión, streaming (BLOB CCD1), ajustes, snapshot FITS, watchdog de stream. |
+| `src/telescope.py` | `TelescopeController`: conexión, movimiento, slew rate, goto RA/DEC, tracking. |
+| `src/recording.py` | `AVIRecorder` (RIFF puro, sin ffmpeg) + `RecordingManager`. |
+| `src/log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
+| `docker/entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
+| `docker/gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
+| `src/static/index.html` | Interfaz web (español, sin build): solo marcado. Pestañas Cámara / Telescopio / INDI con grupos `<details>`. |
+| `src/static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
+| `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `log.js`; `util.js` (`api`, `act`, `store`). |
 | `static/docs.html` | Swagger UI para documentación de la API. |
 
 ## Cómo ejecutar
@@ -49,7 +53,7 @@ docker compose up --build
 
 # Nativo
 sudo apt install -y indi-bin python3-flask
-python3 app.py
+python3 src/app.py
 ```
 
 ## Cómo testear
@@ -178,7 +182,7 @@ Todas las variables se sobrescriben por entorno con prefijo `PISERVER_`:
 - `docker-compose.yml`:
   - `indiserver`: indiserver + simuladores, expone 7624.
   - `app`: Flask, se conecta a `indiserver:7624` por red interna.
-- `entrypoint.py`: wrapper PID 1 que reenvía SIGTERM al grupo de procesos hijos.
+- `docker/entrypoint.py`: wrapper PID 1 que reenvía SIGTERM al grupo de procesos hijos.
 
 ## Cuidados
 

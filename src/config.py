@@ -23,10 +23,15 @@ En Docker, el archivo docker-compose.yml define:
 
 En nativo, se puede usar directamente:
 
-    $ PISERVER_PORT=9090 python3 app.py
+    $ PISERVER_PORT=9090 python3 src/app.py
 """
 
 import os
+
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+"""str: Raíz del proyecto (el código está en ``src/``). Las rutas relativas de
+datos y grabaciones se resuelven aquí, no en el directorio desde el que se
+lance la app, para que siempre acaben en el mismo sitio."""
 
 
 def _env(*names, default):
@@ -81,7 +86,7 @@ de cualquier interfaz de red (necesario en Docker)."""
 PORT = int(_env("PISERVER_PORT", default="8080"))
 """int: Puerto del servidor web Flask. Por defecto 8080.
 
-Se puede cambiar con: ``PISERVER_PORT=9090 python3 app.py``
+Se puede cambiar con: ``PISERVER_PORT=9090 python3 src/app.py``
 """
 
 WEB_THREADS = int(_env("PISERVER_WEB_THREADS", default="12"))
@@ -94,7 +99,7 @@ confianza). Si se define, la API, el video y las descargas exigen el token
 (cabecera ``X-Api-Token``, ``?token=`` o la cookie que pone ``/api/login``).
 """
 
-DATA_DIR = _env("PISERVER_DATA_DIR", default="data")
+DATA_DIR = os.path.join(PROJECT_DIR, _env("PISERVER_DATA_DIR", default="data"))
 """str: Directorio de datos persistentes (``settings.json`` con los
 ajustes elegidos por el usuario: dispositivos, exposiciones, gain...)."""
 
@@ -182,7 +187,7 @@ estándar en astronomía. El streaming usa una exposición separada.
 
 # ---------------------------------------------------------------- grabación
 
-RECORDINGS_DIR = _env("PISERVER_RECORDINGS_DIR", default="recordings")
+RECORDINGS_DIR = os.path.join(PROJECT_DIR, _env("PISERVER_RECORDINGS_DIR", default="recordings"))
 """str: Directorio donde se guardan las grabaciones AVI y snapshots FITS.
 
 Se crea automáticamente si no existe. En Docker, se puede montar un

@@ -13,19 +13,19 @@ de salida.
 
 Uso en Dockerfile::
 
-    ENTRYPOINT ["python3", "entrypoint.py"]
-    CMD ["python3", "app.py"]
+    ENTRYPOINT ["python3", "docker/entrypoint.py"]
+    CMD ["python3", "src/app.py"]
 
-Esto ejecuta ``python3 app.py`` como hijo, reenviando señales correctamente.
+Esto ejecuta ``python3 src/app.py`` como hijo, reenviando señales correctamente.
 
 Examples
 --------
 Desde la línea de comandos::
 
-    $ python3 entrypoint.py python3 app.py
-    # Inicia app.py como hijo, reenvía SIGTERM al parar
+    $ python3 docker/entrypoint.py python3 src/app.py
+    # Inicia src/app.py como hijo, reenvía SIGTERM al parar
 
-    $ python3 entrypoint.py indiserver -p 7624
+    $ python3 docker/entrypoint.py indiserver -p 7624
     # Inicia indiserver como hijo
 
     $ python3 entrypoint.py

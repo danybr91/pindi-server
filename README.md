@@ -60,7 +60,7 @@ sudo apt install -y indi-bin python3-flask python3-waitress
 # opcional, para una imagen de prueba nítida en el simulador:
 # sudo apt install -y xplanet
 indiserver -p 7624 indi_simulator_ccd indi_simulator_telescope &
-python3 app.py
+python3 src/app.py
 ```
 
 La app **no lanza** `indiserver`: se conecta a uno que ya esté escuchando en
@@ -82,10 +82,10 @@ sudo systemctl disable mediamtx.service
 
 # Arrancar en background
 cd /opt/pi-server
-nohup python3 app.py > /dev/null 2>&1 &
+nohup python3 src/app.py > /dev/null 2>&1 &
 
 # Verificar
-pgrep -fa "python3 app.py"
+pgrep -fa "python3 src/app.py"
 curl -s http://localhost:8080/api/status | python3 -m json.tool
 ```
 
@@ -99,7 +99,7 @@ el stream automáticamente.
 
 Abrir en la tablet/navegador: `http://<ip>:8080`
 
-## Configuración (`config.py` y variables de entorno)
+## Configuración (`src/config.py` y variables de entorno)
 
 Todas se sobrescriben por entorno con prefijo `PISERVER_`; el host/puerto INDI
 también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
@@ -255,16 +255,20 @@ navegador) o `GET /api/logs`.
 ## Estructura
 
 ```
-app.py            API REST, eventos SSE y video
-config.py         configuración (INDI, cámara, montura, grabación)
-persist.py        ajustes del usuario guardados en data/settings.json
-indi.py           cliente INDI en Python puro (TCP + XML expat)
-camera.py         control de la cámara CCD por INDI (stream por BLOB)
-telescope.py      control de la montura por INDI
-recording.py      grabación AVI/MJPEG sin dependencias
-static/index.html interfaz web (español, sin build): marcado de las pestañas
-static/css/        estilos
-static/js/         módulos ES: main (pestañas y eventos), camera, telescope,
-                  indi, video (vídeo, zoom, filtros, histograma), log, util
-tests/            pruebas unitarias e integración
+src/                  código de la aplicación
+  app.py              API REST, eventos SSE y video (punto de entrada)
+  config.py           configuración (INDI, cámara, montura, grabación)
+  persist.py          ajustes del usuario guardados en data/settings.json
+  indi.py             cliente INDI en Python puro (TCP + XML expat)
+  camera.py           control de la cámara CCD por INDI (stream por BLOB)
+  telescope.py        control de la montura por INDI
+  recording.py        grabación AVI/MJPEG sin dependencias
+  log.py              logging (consola, fichero y buffer para la web)
+  static/index.html   interfaz web (español, sin build): marcado de las pestañas
+  static/css/         estilos
+  static/js/          módulos ES: main (pestañas y eventos), camera, telescope,
+                      indi, video (vídeo, zoom, filtros, histograma), log, util
+docker/               entrypoint.py (PID 1 del contenedor) y gsc (catálogo sintético)
+tests/                pruebas unitarias e integración
+data/ recordings/ logs/   datos de ejecución (en la raíz, fuera de git)
 ```
