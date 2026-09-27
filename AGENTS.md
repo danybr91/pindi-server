@@ -99,6 +99,10 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 ## Patrones importantes
 
 ### INDIClient (indi.py)
+- Cliente propio, no `pyindi-client` (estudiado en la incidencia #16): la librería
+  oficial funciona y rinde igual, pero no está en Debian (pip + 7 MB de librerías
+  nativas), no hay wheels para ARM de 32 bits y obliga a adaptar toda la app a su
+  API SWIG. Replantearlo solo si hace falta algo del protocolo que aquí no exista.
 - `self.devices`: `dict[device_name, dict[prop_name, Property]]`
 - `Property.elements`: `dict[elem_name, Element]`
 - `Element.value`: `float` (number), `str` "On"/"Off" (switch), `str` (text), `bytes` (blob)
