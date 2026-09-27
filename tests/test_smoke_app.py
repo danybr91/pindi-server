@@ -110,6 +110,22 @@ def main():
     resp.close()
     print("OK: /api/events")
 
+    # token de acceso
+    import config
+    config.API_TOKEN = "s3cret"
+    try:
+        assert client.get("/").status_code == 200
+        assert client.get("/api/status").status_code == 401
+        assert client.get("/stream/frame").status_code == 401
+        assert client.get("/api/status", headers={"X-Api-Token": "s3cret"}).status_code == 200
+        assert client.post("/api/login", json={"token": "mal"}).status_code == 401
+        r = client.post("/api/login", json={"token": "s3cret"})
+        assert r.status_code == 200 and "pitel_token=s3cret" in r.headers.get("Set-Cookie", "")
+        assert client.get("/api/status").status_code == 200  # la cookie queda en el cliente
+    finally:
+        config.API_TOKEN = ""
+    print("OK: token de acceso")
+
     app.indi.stop()
     print("SMOKE OK")
 

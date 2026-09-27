@@ -31,6 +31,12 @@ estado completo (``status``), las líneas de log nuevas (``log``) y la lista
 de grabaciones (``recordings``) cuando cambian. La web lo usa en lugar de
 consultar varios endpoints periódicamente.
 
+**Acceso:**
+
+Si ``PISERVER_API_TOKEN`` está definido, todo excepto la página principal
+exige el token (cabecera ``X-Api-Token``, ``?token=`` o la cookie que pone
+``POST /api/login``).
+
 **Ejecución:**
 
 En producción se usa Waitress (WSGI server). En desarrollo, el servidor
@@ -41,6 +47,7 @@ de Flask. Para señales SIGTERM en Docker, el PID 1 debe capturarlas
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 
+import hmac
 import json
 import logging
 import os
@@ -116,6 +123,44 @@ def _auto_detect_devices():
         logger.info("Telescopio configurado encontrado: %s", tel.device)
 
 threading.Thread(target=_auto_detect_devices, daemon=True, name="auto-detect").start()
+
+_PUBLIC_PATHS = {"/", "/api/login", "/favicon.ico"}
+
+
+def _token_ok(token):
+    return bool(token) and hmac.compare_digest(str(token), config.API_TOKEN)
+
+
+@app.before_request
+def _check_token():
+    """Exige ``PISERVER_API_TOKEN`` (si está configurado) salvo en la página principal."""
+    if not config.API_TOKEN or request.path in _PUBLIC_PATHS:
+        return None
+    token = (request.headers.get("X-Api-Token") or request.args.get("token")
+             or request.cookies.get("pitel_token"))
+    if not _token_ok(token):
+        return jsonify({"ok": False, "error": "Token requerido", "auth": True}), 401
+    return None
+
+
+@app.route("/api/login", methods=["POST"])
+def api_login():
+    """Valida el token y lo guarda en una cookie HttpOnly para el navegador.
+
+    Body JSON
+    ---------
+    token : str
+        Valor de ``PISERVER_API_TOKEN``.
+    """
+    token = (request.get_json(silent=True) or {}).get("token")
+    if config.API_TOKEN and not _token_ok(token):
+        return _json_err("Token incorrecto", 401)
+    resp = _json_ok({"auth": bool(config.API_TOKEN)})
+    if config.API_TOKEN:
+        resp.set_cookie("pitel_token", token, httponly=True, samesite="Strict",
+                        max_age=365 * 86400)
+    return resp
+
 
 def _json_ok(data=None):
     """Envuelve datos en una respuesta JSON de éxito.
@@ -652,10 +697,7 @@ def stream_mjpeg():
     return Response(
         gen(),
         mimetype="multipart/x-mixed-replace; boundary=frame",
-        headers={
-            "Cache-Control": "no-store, no-cache, must-revalidate",
-            "Access-Control-Allow-Origin": "*",
-        },
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 
@@ -677,10 +719,7 @@ def stream_frame():
     return Response(
         frame,
         mimetype="image/jpeg",
-        headers={
-            "Cache-Control": "no-store, no-cache, must-revalidate",
-            "Access-Control-Allow-Origin": "*",
-        },
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 

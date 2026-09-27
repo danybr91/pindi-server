@@ -88,6 +88,12 @@ WEB_THREADS = int(_env("PISERVER_WEB_THREADS", default="12"))
 """int: Hilos de waitress. Cada navegador abierto ocupa 2 de forma
 continua (canal de eventos + petición de frame en espera)."""
 
+API_TOKEN = _env("PISERVER_API_TOKEN", default="")
+"""str: Token de acceso. Si está vacío, la API es abierta (red local de
+confianza). Si se define, la API, el video y las descargas exigen el token
+(cabecera ``X-Api-Token``, ``?token=`` o la cookie que pone ``/api/login``).
+"""
+
 DATA_DIR = _env("PISERVER_DATA_DIR", default="data")
 """str: Directorio de datos persistentes (``settings.json`` con los
 ajustes elegidos por el usuario: dispositivos, exposiciones, gain...)."""
