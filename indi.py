@@ -608,6 +608,33 @@ class _MessageParser:
             self._parse_doc(doc)
 
 
+TELESCOPE_INTERFACE = 1
+"""int: Bit de ``DRIVER_INFO.DRIVER_INTERFACE`` de las monturas."""
+
+CCD_INTERFACE = 2
+"""int: Bit de ``DRIVER_INFO.DRIVER_INTERFACE`` de las cámaras."""
+
+
+def driver_interface(props):
+    """Máscara de interfaces que anuncia un driver (0 si no la da).
+
+    ``DRIVER_INFO`` es estándar y llega antes de conectar el dispositivo,
+    cuando aún no existen propiedades como ``CCD1`` o las coordenadas: es
+    la forma de saber qué es un dispositivo sin depender de su nombre.
+
+    Parameters
+    ----------
+    props : dict[str, Property]
+        Propiedades del dispositivo (``INDIClient.properties(device)``).
+    """
+    info = props.get("DRIVER_INFO")
+    elem = info.get("DRIVER_INTERFACE") if info is not None else None
+    try:
+        return int(elem.value) if elem is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 class INDIClient:
     """Cliente INDI conectado en segundo plano con reconexión automática.
 

@@ -191,6 +191,12 @@ def main():
 
     # --- auto-detección por propiedades ---------------------------------------
     assert tel.detect_device() == dev
+    from telescope import has_telescope_props
+    info = Property(dev, "DRIVER_INFO", "text", {"perm": "ro"})
+    info.elements["DRIVER_INTERFACE"] = Element("DRIVER_INTERFACE", "5")  # montura + guiado
+    assert has_telescope_props({"DRIVER_INFO": info}), "por DRIVER_INTERFACE, sin conectar"
+    info.elements["DRIVER_INTERFACE"].value = "2"
+    assert not has_telescope_props({"DRIVER_INFO": info}), "una cámara no es montura"
 
     # --- paro de seguridad: sin latido la montura se para sola ---------------
     config.TELESCOPE_MOTION_TIMEOUT = 0.3

@@ -86,6 +86,7 @@ import time
 
 import config
 import persist
+from indi import TELESCOPE_INTERFACE, driver_interface
 from log import get_logger
 
 logger = get_logger("telescope")
@@ -264,20 +265,15 @@ _MOTION_STD = {"north": "MOTION_NORTH", "south": "MOTION_SOUTH",
 _MOTION_ELEMS = (MOTION_NS, MOTION_WE)
 """tuple: Propiedades de movimiento (para iterar al parar todos)."""
 
-_TEL_KEYWORDS = ("telescope", "mount", "celestron", "eqmod", "skywatcher",
-                 "losmandy", "ioptron", "gemini")
-"""tuple: Fragmentos de nombre de drivers de montura conocidos."""
+def has_telescope_props(props):
+    """True si las propiedades INDI de un dispositivo son las de una montura.
 
-
-def has_telescope_props(prop_names):
-    """True si un conjunto de propiedades INDI corresponde a una montura."""
-    return EQUATORIAL in prop_names or MOTION_NS in prop_names
-
-
-def looks_like_telescope(name):
-    """True si el nombre del dispositivo parece el de una montura."""
-    lower = name.lower()
-    return any(k in lower for k in _TEL_KEYWORDS)
+    Se usa la interfaz que anuncia el driver y, si no la da (drivers
+    antiguos), las propiedades estándar de montura.
+    """
+    if driver_interface(props) & TELESCOPE_INTERFACE:
+        return True
+    return EQUATORIAL in props or MOTION_NS in props
 
 
 def _motion_elem(prop, direction):
@@ -466,8 +462,9 @@ class TelescopeController:
     def detect_device(self):
         """Busca automáticamente un dispositivo de montura en INDI.
 
-        Primero busca por propiedades estándar (EQUATORIAL_EOD_COORD,
-        TELESCOPE_MOTION_NS), luego por nombre conocido de drivers.
+        Por la interfaz que anuncia el driver (``DRIVER_INFO``) o las
+        propiedades estándar (EQUATORIAL_EOD_COORD, TELESCOPE_MOTION_NS),
+        nunca por el nombre del driver.
 
         Returns
         -------
@@ -485,11 +482,7 @@ class TelescopeController:
         logger.debug("Telescopio detectando entre: %s", devices)
         for name in devices:
             if has_telescope_props(self.indi.properties(name)):
-                logger.info("Telescopio auto-detectado (propiedades): %s", name)
-                return name
-        for name in devices:
-            if looks_like_telescope(name):
-                logger.info("Telescopio auto-detectado (nombre): %s", name)
+                logger.info("Telescopio auto-detectado: %s", name)
                 return name
         return None
 

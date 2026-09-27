@@ -93,7 +93,8 @@ En la consola se ve `Arrancando waitress en 0.0.0.0:8080` cuando usa waitress,
 o `usando servidor de desarrollo Flask` cuando cae al fallback.
 
 La app detecta automáticamente la cámara (`V4L2 CCD`) y el telescopio
-(`Celestron GPS`) por sus propiedades INDI. Al conectar la cámara se inicia
+(`Celestron GPS`) por la interfaz que anuncia cada driver (`DRIVER_INFO`), sin
+depender de su nombre. Al conectar la cámara se inicia
 el stream automáticamente.
 
 Abrir en la tablet/navegador: `http://<ip>:8080`

@@ -106,7 +106,7 @@ import time
 
 import config
 import persist
-from indi import STATE_ALERT, STATE_BUSY
+from indi import CCD_INTERFACE, STATE_ALERT, STATE_BUSY, driver_interface
 from log import get_logger
 
 logger = get_logger("camera")
@@ -214,19 +214,15 @@ simulador usa "GAIN" pero otros drivers usan "CCD_GAIN_VALUE". Si el
 elemento preferido no existe, se usa el primero de la propiedad.
 """
 
-_CAM_KEYWORDS = ("ccd", "camera", "zwo", "qhy", "altair", "asi", "v4l2")
-"""tuple: Fragmentos de nombre de drivers de cámara conocidos."""
+def has_camera_props(props):
+    """True si las propiedades INDI de un dispositivo son las de una cámara.
 
-
-def has_camera_props(prop_names):
-    """True si un conjunto de propiedades INDI corresponde a una cámara."""
-    return "CCD1" in prop_names or CCD_EXPOSURE in prop_names
-
-
-def looks_like_camera(name):
-    """True si el nombre del dispositivo parece el de una cámara."""
-    lower = name.lower()
-    return any(k in lower for k in _CAM_KEYWORDS)
+    Se usa la interfaz que anuncia el driver y, si no la da (drivers
+    antiguos), las propiedades estándar de cámara.
+    """
+    if driver_interface(props) & CCD_INTERFACE:
+        return True
+    return "CCD1" in props or CCD_EXPOSURE in props
 
 
 def _is_video_format(fmt):
@@ -412,8 +408,9 @@ class CameraController:
     def detect_device(self):
         """Busca automáticamente un dispositivo cámara en INDI.
 
-        Primero busca por propiedades estándar (CCD1, CCD_EXPOSURE),
-        luego por nombre conocido de drivers de cámara.
+        Por la interfaz que anuncia el driver (``DRIVER_INFO``) o las
+        propiedades estándar (CCD1, CCD_EXPOSURE), nunca por el nombre del
+        driver.
 
         Returns
         -------
@@ -432,11 +429,7 @@ class CameraController:
         logger.debug("Cámara detectando entre: %s", devices)
         for name in devices:
             if has_camera_props(self.indi.properties(name)):
-                logger.info("Cámara auto-detectada (propiedades): %s", name)
-                return name
-        for name in devices:
-            if looks_like_camera(name):
-                logger.info("Cámara auto-detectada (nombre): %s", name)
+                logger.info("Cámara auto-detectada: %s", name)
                 return name
         return None
 

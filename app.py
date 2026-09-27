@@ -62,8 +62,7 @@ import config
 import log
 from indi import INDIClient
 from recording import RecordingManager
-from telescope import (TelescopeController, TelescopeError, has_telescope_props,
-                       looks_like_telescope)
+from telescope import TelescopeController, TelescopeError, has_telescope_props
 
 log.setup()
 logger = log.get_logger("app")
@@ -92,7 +91,8 @@ def _auto_detect_devices():
     (señal de carga completa del driver).
 
     Si el dispositivo configurado no existe, intenta auto-detectar uno
-    por propiedades estándar o por nombre de driver conocido.
+    por la interfaz que anuncia su driver (``DRIVER_INFO``) o sus
+    propiedades estándar, nunca por su nombre.
     """
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -391,8 +391,9 @@ def api_devices_available():
     """Lista dispositivos clasificados por tipo (cámara, telescopio, otro).
 
     Analiza las propiedades de cada dispositivo para determinar su tipo:
-    - Cámaras: tienen CCD1 o CCD_EXPOSURE, o nombre contiene "ccd", "zwo", etc.
-    - Telescopios: tienen EQUATORIAL_EOD_COORD o TELESCOPE_MOTION_NS.
+    - Cámaras: ``DRIVER_INTERFACE`` con el bit CCD, o CCD1 / CCD_EXPOSURE.
+    - Telescopios: ``DRIVER_INTERFACE`` con el bit de montura, o
+      EQUATORIAL_EOD_COORD / TELESCOPE_MOTION_NS.
     - Otros: no encajan en ninguna categoría.
 
     Returns
@@ -410,9 +411,9 @@ def _available_devices():
     other = []
     for name in indi.list_devices():
         props = indi.properties(name)
-        if camera.has_camera_props(props) or camera.looks_like_camera(name):
+        if camera.has_camera_props(props):
             cameras.append(name)
-        elif has_telescope_props(props) or looks_like_telescope(name):
+        elif has_telescope_props(props):
             telescopes.append(name)
         else:
             other.append(name)
