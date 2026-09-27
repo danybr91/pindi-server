@@ -97,24 +97,42 @@ def _load_catalog():
 def _interpolate(body, t):
     """AR/Dec J2000 (grados), iluminación y distancia (UA) en ``t``.
 
-    Interpolación de Lagrange con las 4 filas que rodean ``t`` (cúbica).
+    La efeméride solo tiene valores discretos: una fila cada ``step_hours``
+    (6 h la Luna, 1 día el Sol y los planetas interiores, 4 días los
+    exteriores; ver ``tools/build_sky_data.py``). Para obtener la
+    posición en cualquier instante se interpola: se toman las 4 filas que
+    rodean ``t`` (dos antes y dos después), se pasa por ellas un polinomio
+    cúbico (interpolación de Lagrange) y se evalúa en ``t``. Con esos pasos
+    el error queda muy por debajo de 1".
+
+    Cada columna (AR, Dec, iluminación, distancia) se interpola por separado
+    con los mismos pesos. La AR es un ángulo que salta de 359° a 0°: antes
+    de interpolar se "desenrolla" para que las 4 filas sean continuas.
     """
     eph = _load_ephemeris()
     table = eph["bodies"][body]
     step = table["step_hours"] * 3600.0
     rows = table["rows"]
+    # x: posición de t en la tabla, en filas (3,25 = un cuarto entre la 3 y la 4).
     x = (t - eph["t0"]) / step
+    # Las 4 filas i..i+3 dejan t entre la 2.ª y la 3.ª: el tramo central, que
+    # es donde el polinomio cúbico se ajusta mejor.
     i = int(math.floor(x)) - 1
     if i < 0 or i + 3 >= len(rows):
         raise SkyError("Fecha fuera de la efeméride incluida (desde %s)" % eph["start"][:10])
     pts = rows[i:i + 4]
     u = x - (i + 1)  # posición entre la 2.ª y la 3.ª fila (0..1)
+    # Pesos de Lagrange para nodos en -1, 0, 1, 2 evaluados en u: el valor
+    # interpolado es la suma de cada fila por su peso. Suman 1, y con u=0
+    # (o u=1) dan exactamente la 2.ª (o la 3.ª) fila.
     weights = [-u * (u - 1) * (u - 2) / 6, (u + 1) * (u - 1) * (u - 2) / 2,
                -(u + 1) * u * (u - 2) / 2, (u + 1) * u * (u - 1) / 6]
-    # La AR salta de 360 a 0: se desenrolla respecto a la primera fila.
+    # Desenrollado de la AR: cada fila se lleva a menos de 180° de la primera
+    # sumando o restando 360 (359°, 0,5° → 359°, 360,5°). Si no, la
+    # interpolación entre 359° y 0,5° daría un valor cerca de 180°.
     ras = [p[0] + 360.0 * round((pts[0][0] - p[0]) / 360.0) for p in pts]
     val = [sum(w * v for w, v in zip(weights, col)) for col in (ras, *list(zip(*pts))[1:])]
-    return val[0] % 360.0, val[1], val[2], val[3]
+    return val[0] % 360.0, val[1], val[2], val[3]  # la AR vuelve a 0..360
 
 
 def precess_from_j2000(ra_hours, dec_deg, jd):
