@@ -199,7 +199,7 @@ RECORD_EXT = "avi"
 
 El formato es AVI con contenedor RIFF y video MJPEG. Es un formato
 estándar reproducible en VLC, navegadores y la mayoría de reproductores.
-No necesita dependencias externas (ffmpeg) para escribirse.
+Se escribe con código propio, sin dependencias externas.
 """
 
 # ----------------------------------------------------------------- montura

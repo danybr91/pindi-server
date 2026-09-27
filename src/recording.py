@@ -2,8 +2,7 @@
 
 Este módulo graba el streaming de video de la cámara CCD en archivos
 AVI (Audio Video Interleave) usando el contenedor RIFF (Resource
-Interchange File Format). No necesita ffmpeg ni ninguna dependencia
-externa.
+Interchange File Format), sin dependencias externas.
 
 **Formato AVI/RIFF:**
 

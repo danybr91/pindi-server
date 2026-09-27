@@ -3,7 +3,7 @@
 Una cámara CCD (Charge-Coupled Device) es un sensor de imagen usado en
 astronomía para capturar fotos del cielo. Este módulo controla la cámara
 exclusivamente a través del protocolo INDI, sin acceder directamente al
-hardware (sin V4L2, ffmpeg ni MediaMTX).
+hardware.
 
 **Flujo de video en vivo (streaming):**
 

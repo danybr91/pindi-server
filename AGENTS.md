@@ -4,8 +4,8 @@
 
 Servidor web Flask que controla una cámara CCD y un telescopio **exclusivamente**
 a través de un servidor INDI (TCP 7624, protocolo XML v1.7). No hay conexiones
-directas al hardware (sin serial, V4L2, ffmpeg ni MediaMTX). El video en vivo
-llega como BLOB MJPEG de la propiedad `CCD1` por la misma conexión INDI.
+directas al hardware. El video en vivo llega como BLOB MJPEG de la propiedad
+`CCD1` por la misma conexión INDI.
 
 ## Arquitectura
 
@@ -37,7 +37,7 @@ desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
 | `src/telescope.py` | `TelescopeController`: conexión, movimiento, slew rate, goto RA/DEC, tracking. |
 | `src/sky.py` | Sin conexión: búsqueda en el catálogo y posiciones de Sol/Luna/planetas (efeméride JPL tabulada e interpolada), precesión J2000→fecha, paralaje lunar, alt/az. |
 | `src/skydata/` | Datos incluidos (`catalog.json`, `ephemeris.json.gz`), generados por `tools/build_sky_data.py`. No editar a mano. |
-| `src/recording.py` | `AVIRecorder` (RIFF puro, sin ffmpeg) + `RecordingManager`. |
+| `src/recording.py` | `AVIRecorder` (RIFF puro, sin dependencias) + `RecordingManager`. |
 | `src/log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
 | `docker/entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
 | `docker/gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
