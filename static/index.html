@@ -99,6 +99,8 @@
   .sw { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
   .sw button { padding:3px 8px; font-size:12px; }
   .prop .send { margin-top:4px; padding:2px 10px; font-size:12px; }
+  .prop-head .pre { padding:0 6px; font-size:10px; opacity:.55; }
+  .prop-head .pre.active { opacity:1; }
 
   /* ---- log ---- */
   .log-btn { position:relative; }
@@ -274,6 +276,9 @@
           <select id="dynDevice" style="flex:1"></select>
           <input type="text" id="dynFilter" placeholder="filtrar" style="width:110px">
         </div>
+        <div class="msg" id="dynPresetHint" hidden>«vídeo» y «captura» guardan los valores actuales de
+          la propiedad en el perfil de la cámara: se aplican al arrancar el video o antes de cada
+          instantánea. Otro clic los quita.</div>
         <div id="dynBody"></div>
       </div>
     </div>
@@ -723,10 +728,15 @@ function renderRecordings(files) {
 // Un control por elemento, agrupado por grupo INDI, con el estado en color.
 // Los campos de entrada quedan vacíos (el valor actual está al lado): lo que
 // se deje vacío se envía con su valor actual, así el refresco no pisa lo escrito.
-let _dynData = {}, _dynSig = "";
+// Perfiles de la cámara: propiedades propias del driver que el video o una
+// captura necesitan. La app no conoce ninguna; el usuario las marca aquí.
+let _dynData = {}, _dynSig = "", _presets = null;
+const PRESET_MODES = [["stream", "vídeo"], ["snapshot", "captura"]];
+const dynIsCamera = () => $("dynDevice").value && $("dynDevice").value === $("camDevice").value;
 async function loadDyn() {
   if (!$("dynPanel").classList.contains("open")) return;
   try {
+    if (dynIsCamera()) _presets = await api("GET", "/api/camera/presets");
     const data = await api("GET", "/api/devices");
     _dynData = data.devices || {};
     const sel = $("dynDevice"), names = Object.keys(_dynData);
@@ -738,7 +748,7 @@ async function loadDyn() {
     renderDyn();
   } catch (e) { console.warn(e); }
 }
-$("dynDevice").onchange = () => { _dynSig = ""; renderDyn(); };
+$("dynDevice").onchange = () => { _dynSig = ""; loadDyn(); };
 $("dynFilter").oninput = () => { _dynSig = ""; renderDyn(); };
 setInterval(loadDyn, 2000);
 
@@ -747,11 +757,31 @@ function sendDyn(prop, values) {
   api("POST", "/api/device/" + encodeURIComponent(device) + "/" + encodeURIComponent(prop.name), { values })
     .then(loadDyn).catch(e => alert(prop.name + ": " + e.message));
 }
+async function togglePreset(mode, p) {
+  const cur = (_dynData[$("dynDevice").value] || []).find(q => q.name === p.name) || p;
+  const next = JSON.parse(JSON.stringify(_presets || {}));
+  delete next.app_managed;
+  next[mode] = next[mode] || {};
+  if (next[mode][p.name]) delete next[mode][p.name];
+  else {
+    // De un switch de opción única basta la opción activa.
+    const vals = {};
+    Object.entries(cur.elements).forEach(([n, e]) => {
+      if (p.kind !== "switch" || p.rule === "AnyOfMany" || e.value === "On") vals[n] = e.value;
+    });
+    if (!Object.keys(vals).length) return alert(p.name + ": elige antes una opción");
+    next[mode][p.name] = vals;
+  }
+  try { _presets = await api("PUT", "/api/camera/presets", next); renderDyn(); }
+  catch (e) { alert(e.message); }
+}
 function renderDyn() {
   const device = $("dynDevice").value, filt = $("dynFilter").value.trim().toLowerCase();
   const props = (_dynData[device] || []).filter(p => !filt ||
     (p.name + " " + p.label + " " + p.group).toLowerCase().includes(filt));
-  const sig = device + "|" + props.map(p => p.name + ":" + Object.keys(p.elements).join(",")).join("|");
+  const isCam = dynIsCamera();
+  $("dynPresetHint").hidden = !isCam;
+  const sig = device + "|" + isCam + !!_presets + "|" + props.map(p => p.name + ":" + Object.keys(p.elements).join(",")).join("|");
   if (sig !== _dynSig) { buildDyn(props); _dynSig = sig; }
   props.forEach(updateDynProp);
 }
@@ -771,6 +801,12 @@ function buildDyn(props) {
     head.querySelector(".perm").textContent = p.perm === "ro" ? "solo lectura" : "";
     box.appendChild(head);
     const writable = p.perm !== "ro";
+    if (dynIsCamera() && p.perm === "rw" && p.kind !== "blob"
+        && !((_presets && _presets.app_managed) || []).includes(p.name)) PRESET_MODES.forEach(([mode, label]) => {
+      const b = document.createElement("button"); b.className = "pre"; b.dataset.mode = mode; b.textContent = label;
+      b.onclick = () => togglePreset(mode, p);
+      head.appendChild(b);
+    });
     if (p.kind === "switch") {
       const sw = document.createElement("div"); sw.className = "sw";
       Object.entries(p.elements).forEach(([n, e]) => {
@@ -823,6 +859,11 @@ function updateDynProp(p) {
   if (!box) return;
   const dot = box.querySelector(".dot");
   dot.className = "dot " + p.state; dot.title = p.state + (p.message ? " · " + p.message : "");
+  box.querySelectorAll(".pre").forEach(b => {
+    const saved = _presets && _presets[b.dataset.mode] && _presets[b.dataset.mode][p.name];
+    b.classList.toggle("active", !!saved);
+    b.title = saved ? "En el perfil: " + JSON.stringify(saved) : "Guardar los valores actuales en el perfil";
+  });
   Object.entries(p.elements).forEach(([n, e]) => {
     const sel = '[data-elem="' + CSS.escape(n) + '"]';
     if (p.kind === "switch") {

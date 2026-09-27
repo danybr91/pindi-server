@@ -591,6 +591,46 @@ def api_camera_property():
     return _json_ok(cam.settings())
 
 
+@app.route("/api/camera/presets")
+def api_camera_presets():
+    """Perfiles de propiedades INDI de la cámara activa (ver ``apply_preset``).
+
+    Returns
+    -------
+    JSON
+        ``{"stream": {prop: {elem: valor}}, "snapshot": {...},
+        "app_managed": [...]}``; las de ``app_managed`` no pueden ir en un perfil.
+    """
+    return _json_ok(dict(cam.presets(), app_managed=sorted(camera.APP_MANAGED)))
+
+
+@app.route("/api/camera/presets", methods=["PUT"])
+def api_camera_presets_set():
+    """Guarda los perfiles de la cámara activa.
+
+    Body JSON
+    ---------
+    stream : dict
+        Propiedades que se aplican al arrancar el video.
+    snapshot : dict
+        Propiedades que se aplican antes de una instantánea.
+
+    Returns
+    -------
+    JSON
+        Los perfiles guardados. Se aplican la próxima vez que arranque el
+        video o se haga una instantánea.
+    """
+    try:
+        payload = request.get_json(silent=True)
+        if isinstance(payload, dict):
+            payload.pop("app_managed", None)
+        presets = cam.set_presets(payload)
+    except camera.CameraError as exc:
+        return _json_err(str(exc))
+    return _json_ok(dict(presets, app_managed=sorted(camera.APP_MANAGED)))
+
+
 @app.route("/api/camera/stream/start", methods=["POST"])
 def api_camera_stream_start():
     """Inicia el streaming de video de la cámara.

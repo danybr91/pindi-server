@@ -49,6 +49,13 @@ reiniciar el stream en mitad de una captura ni dos peticiones pisarse.
 La exposición de captura, la del stream, gain, offset y binning se guardan
 por dispositivo en ``persist`` y se re-aplican al conectar.
 
+**Perfiles (agnóstico al driver):**
+
+La app solo usa propiedades INDI estándar. Las propias de un driver que el
+video o una captura necesiten las elige el usuario (``set_presets``) y se
+aplican al arrancar el stream o antes de exponer; tras la captura se
+restaura lo que el driver haya cambiado por su cuenta.
+
 **Watchdog de streaming:**
 
 Un hilo monitoriza si el stream entrega frames. Si no llega ningún frame
@@ -153,12 +160,6 @@ FPS_LIMIT_PROP = "LIMITS"
 FPS_LIMIT_ELEM = "LIMITS_PREVIEW_FPS"
 """str: Elemento que contiene el límite de FPS."""
 
-V4L2_FORMAT = "V4L2_FORMAT"
-"""str: Formato de captura de las webcams ``indi_v4l2_ccd`` (YUYV, Motion-JPEG...)."""
-
-V4L2_SIZE = "V4L2_SIZE_DISCRETE"
-"""str: Resoluciones de captura de ``indi_v4l2_ccd``."""
-
 CCD_GAIN = "CCD_GAIN"
 """str: Propiedad de ganancia del sensor."""
 
@@ -213,6 +214,21 @@ El nombre de elemento puede variar según el driver. Por ejemplo, el
 simulador usa "GAIN" pero otros drivers usan "CCD_GAIN_VALUE". Si el
 elemento preferido no existe, se usa el primero de la propiedad.
 """
+
+PRESET_MODES = ("stream", "snapshot")
+"""tuple: Modos con perfil de propiedades INDI propio (video e instantánea)."""
+
+_PRESET_SETTLE = 2.0
+"""float: Segundos que se vigila si el driver deshace un valor recién aplicado."""
+
+APP_MANAGED = frozenset({CONNECTION, CCD_EXPOSURE, CCD_ABORT, STREAMING})
+"""frozenset: Propiedades que maneja la propia app: no pueden ir en un perfil
+y no se restauran tras una captura (cambian a propósito durante ella)."""
+
+_RESTORE_SKIP = APP_MANAGED | {CCD_TEMPERATURE}
+"""frozenset: Propiedades que no se restauran tras una captura. La
+temperatura refleja una lectura del sensor, no un ajuste."""
+
 
 def has_camera_props(props):
     """True si las propiedades INDI de un dispositivo son las de una cámara.
@@ -872,8 +888,9 @@ class CameraController:
         st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
         if st is None:
             raise CameraError("El dispositivo no soporta streaming (sin %s)" % STREAMING)
-        # Webcams V4L2: en YUYV el driver 1.9.9 descarta todos los frames.
-        self._select_v4l2_format(config.V4L2_STREAM_FORMAT, timeout)
+        # Perfil de video del usuario: propiedades propias del driver que
+        # el stream necesita (ver apply_preset).
+        self.apply_preset("stream", timeout)
         enc = self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout)
         if enc is None:
             raise CameraError("El dispositivo no soporta codificadores (sin %s)" % STREAM_ENCODER)
@@ -900,42 +917,136 @@ class CameraController:
         self._stream_since = time.time()
         logger.info("Streaming iniciado en %s", self.device)
 
-    def _select_v4l2_format(self, want, timeout):
-        """Elige el formato de captura ``want`` en webcams ``indi_v4l2_ccd``.
+    # ------------------------------------------------------------ perfiles
 
-        El video usa ``config.V4L2_STREAM_FORMAT`` y las instantáneas
-        ``config.V4L2_SNAPSHOT_FORMAT``. El driver resetea la resolución al
-        cambiar de formato, así que se vuelve a seleccionar la que había
-        (si existe en el nuevo formato).
+    def presets(self):
+        """Perfiles de propiedades INDI del dispositivo actual.
+
+        Returns
+        -------
+        dict
+            ``{"stream": {prop: {elem: valor}}, "snapshot": {...}}``.
         """
-        want = (want or "").upper()
-        fmt = self.indi.get_property(self.device, V4L2_FORMAT)
-        if not want or fmt is None:
-            return
-        elem = next((n for n, e in fmt.elements.items()
-                     if want in n.upper() or want in (e.label or "").upper()), None)
-        if elem is None or fmt.switch(elem):
-            return
-        # El driver vuelve a la resolución mínima (320x240) al cambiar de
-        # formato: se apunta la actual para re-seleccionarla después.
-        size = self.indi.get_property(self.device, V4L2_SIZE)
-        before = next((n for n, e in size.elements.items() if e.value == "On"), None) if size else None
-        logger.info("V4L2: formato de captura → %s (resolución %s)", elem, before)
-        self.indi.set_switch(self.device, V4L2_FORMAT, elem)
-        if self.indi.wait_property(self.device, V4L2_FORMAT, timeout=timeout,
-                                   check=lambda p: p.switch(elem)) is None:
-            logger.warning("El driver no aplicó el formato de captura %s", elem)
-            return
-        if before is None:
-            return
-        # El driver puede anunciar el reset de resolución un poco después de
-        # confirmar el formato: se espera hasta 2 s a que cambie.
-        size = self.indi.wait_property(self.device, V4L2_SIZE, timeout=min(timeout, 2.0),
-                                       check=lambda p: not p.switch(before))
-        if size is not None and before in size.elements:
-            self.indi.set_switch(self.device, V4L2_SIZE, before)
-            self.indi.wait_property(self.device, V4L2_SIZE, timeout=timeout,
-                                    check=lambda p: p.switch(before))
+        saved = self._saved().get("presets") or {}
+        return {mode: dict(saved.get(mode) or {}) for mode in PRESET_MODES}
+
+    def set_presets(self, presets):
+        """Guarda los perfiles del dispositivo actual (ver ``apply_preset``).
+
+        Raises
+        ------
+        CameraError
+            Si el formato no es ``{modo: {propiedad: {elemento: valor}}}``.
+        """
+        if not isinstance(presets, dict) or set(presets) - set(PRESET_MODES):
+            raise CameraError("Los perfiles son %s" % ", ".join(PRESET_MODES))
+        clean = {}
+        for mode in PRESET_MODES:
+            props = presets.get(mode) or {}
+            if not isinstance(props, dict):
+                raise CameraError("Perfil %s: se espera {propiedad: {elemento: valor}}" % mode)
+            for name, values in props.items():
+                if name in APP_MANAGED:
+                    raise CameraError("Perfil %s: %s la gestiona la app" % (mode, name))
+                if not isinstance(values, dict) or not values or not all(
+                        isinstance(v, (str, int, float)) for v in values.values()):
+                    raise CameraError("Perfil %s: %s necesita {elemento: valor}" % (mode, name))
+            clean[mode] = props
+        self._save(presets=clean)
+        return self.presets()
+
+    def apply_preset(self, mode, timeout=10):
+        """Aplica el perfil ``mode`` ("stream" o "snapshot").
+
+        Cada driver tiene propiedades propias que el video o una captura
+        pueden necesitar (formato de captura, modo de exposición...). La
+        app no conoce ninguna: el usuario las elige para su equipo desde el
+        panel INDI y se guardan por dispositivo. Ejemplo para una webcam
+        ``indi_v4l2_ccd`` 1.9.9, que no da frames en YUYV y se cuelga al
+        exponer en Motion-JPEG::
+
+            {"stream":   {"V4L2_FORMAT": {"Motion-JPEG": "On"}},
+             "snapshot": {"V4L2_FORMAT": {"YUYV 4:2:2": "On"}}}
+        """
+        preset = self.presets()[mode]
+        if preset:
+            self._apply_values(preset, timeout, "perfil %s" % mode)
+
+    def _matches(self, name, values):
+        """True si la propiedad ya tiene esos valores (o no existe)."""
+        prop = self.indi.get_property(self.device, name)
+        if prop is None:
+            return True
+        for elem, want in values.items():
+            e = prop.get(elem)
+            if e is None:
+                continue
+            if prop.kind == "switch":
+                if (e.value == "On") != (want in (True, 1, "On")):
+                    return False
+            elif prop.kind == "number":
+                try:
+                    if abs(float(e.value) - float(want)) > 1e-6 * max(1.0, abs(float(want))):
+                        return False
+                except (TypeError, ValueError):
+                    return False
+            elif str(e.value) != str(want):
+                return False
+        return True
+
+    def _send(self, name, values):
+        """Envía ``{elemento: valor}`` a una propiedad según su tipo."""
+        prop = self.indi.get_property(self.device, name)
+        if prop.kind == "switch":
+            if prop.rule == "OneOfMany":
+                # Basta con el elemento a activar: el driver apaga el resto.
+                values = {n: v for n, v in values.items() if v in (True, 1, "On")} or values
+            self.indi.set_switch(self.device, name, values)
+        elif prop.kind == "number":
+            self.indi.set_number(self.device, name, {n: float(v) for n, v in values.items()})
+        elif prop.kind == "text":
+            self.indi.set_text(self.device, name, {n: str(v) for n, v in values.items()})
+
+    def _apply_values(self, values, timeout, what):
+        """Aplica ``{propiedad: {elemento: valor}}`` en orden y comprueba el eco.
+
+        Algunos drivers cambian otras propiedades como efecto de una (por
+        ejemplo, resetean la resolución al cambiar el formato de captura), a
+        veces un poco después de confirmar. Tras enviar se vigila durante
+        ``_PRESET_SETTLE`` si alguno de los valores se deshace, y se hace una
+        segunda pasada con lo que no quedó como se pidió.
+        """
+        for attempt in range(2):
+            pending = [n for n, v in values.items() if not self._matches(n, v)]
+            if not pending:
+                return
+            for name in pending:
+                prop = self.indi.get_property(self.device, name)
+                if prop is None or prop.perm == "ro":
+                    continue
+                try:
+                    self._send(name, values[name])
+                except Exception as exc:
+                    logger.warning("%s: no se pudo enviar %s: %s", what, name, exc)
+                    continue
+                if self.indi.wait_property(self.device, name, timeout=timeout,
+                                           check=lambda p, n=name: self._matches(n, values[n])) is None:
+                    logger.warning("%s: el driver no aplicó %s=%s", what, name, values[name])
+            logger.info("%s aplicado: %s", what, ", ".join(pending))
+            if attempt == 0:
+                self._settle(values)
+        left = [n for n, v in values.items() if not self._matches(n, v)]
+        if left:
+            logger.warning("%s: el driver no mantiene %s", what, ", ".join(left))
+
+    def _settle(self, values):
+        """Espera hasta ``_PRESET_SETTLE`` s a que el driver deshaga algún valor."""
+        end = time.time() + _PRESET_SETTLE
+        version = self.indi.version
+        while time.time() < end:
+            if any(not self._matches(n, v) for n, v in values.items()):
+                return
+            version = self.indi.wait_change(version, end - time.time())
 
     @_exclusive
     def stop_stream(self):
@@ -1505,12 +1616,13 @@ class CameraController:
         was_streaming = self.streaming
         if was_streaming:
             self.stop_stream()
-        # Webcams V4L2 (driver 1.9.9): la exposición individual deja la
-        # webcam en exposición manual (~2 fps de video) y en Motion-JPEG
-        # cuelga el driver. Se guardan los controles y se expone en YUYV.
-        controls = self._v4l2_exposure_controls()
+        # Algunos drivers cambian propiedades suyas al exponer y no las
+        # devuelven (una webcam V4L2 se queda en exposición manual, a ~2 fps
+        # de video). Se apunta el estado antes de tocar nada y al terminar se
+        # restaura lo que haya cambiado, sin saber qué propiedades son.
+        before = self._writable_state()
         try:
-            self._select_v4l2_format(config.V4L2_SNAPSHOT_FORMAT, 10)
+            self.apply_preset("snapshot", 10)
             # Secuencia ANTES de pedir la exposición: así una captura que
             # llegue muy rápido no se pierde ni se confunde con una anterior.
             with self._frame_cond:
@@ -1528,60 +1640,52 @@ class CameraController:
             logger.info("Snapshot guardado: %s (%d bytes)", path, len(blob))
             return path
         finally:
-            # También si la captura falla: la webcam vuelve a como estaba y
-            # start_stream() devuelve el formato de video (Motion-JPEG).
-            self._restore_controls(controls)
+            # También si la captura falla. start_stream() aplica después el
+            # perfil de video.
+            self._restore_changed(before)
             if was_streaming:
                 self.start_stream()
 
-    def _v4l2_exposure_controls(self):
-        """Controles de exposición de una webcam ``indi_v4l2_ccd``.
+    def _writable_state(self):
+        """Valores de las propiedades escribibles del dispositivo.
 
-        Al hacer una exposición individual el driver pasa la webcam a
-        exposición manual con el tiempo de la captura y no la devuelve: el
-        video se queda a ~2 fps. Se guardan "Auto Exposure" y los elementos
-        "Exposure Time" para restaurarlos al terminar.
+        Se omiten las de ``_RESTORE_SKIP`` y los switches sin ninguna opción
+        activa (el driver no informa de su estado: no hay nada que restaurar).
 
         Returns
         -------
-        list[tuple[str, str, dict]]
-            ``(propiedad, tipo, {elemento: valor})``; vacía si no es V4L2.
+        dict
+            ``{propiedad: {elemento: valor}}``.
         """
-        if self.indi.get_property(self.device, V4L2_FORMAT) is None:
-            return []
-        out = []
+        out = {}
         for name, prop in self.indi.properties(self.device).items():
-            if prop.kind == "switch" and "auto exposure" in (prop.label or "").lower():
-                out.append((name, "switch", {n: e.value for n, e in prop.elements.items()}))
-            elif prop.kind == "number":
-                values = {n: e.value for n, e in prop.elements.items()
-                          if "exposure time" in (e.label or "").lower()}
-                if values:
-                    out.append((name, "number", values))
+            if prop.perm != "rw" or name in _RESTORE_SKIP \
+                    or prop.kind not in ("switch", "number", "text"):
+                continue
+            values = {n: e.value for n, e in prop.elements.items()}
+            if prop.kind == "switch" and "On" not in values.values():
+                continue
+            out[name] = values
         return out
 
-    def _restore_controls(self, saved):
-        """Vuelve a aplicar los controles guardados que hayan cambiado.
+    def _restore_changed(self, before):
+        """Vuelve a poner las propiedades que cambiaron desde ``before``.
 
-        Si ninguna opción de un switch estaba marcada (el driver no informa
-        del modo inicial), se elige la primera que no sea "Manual".
+        Las que el driver tiene ocupadas (``Busy``) se dejan: están en
+        medio de una operación suya.
         """
-        for name, kind, values in saved:
+        restorable = {}
+        for name, values in before.items():
             prop = self.indi.get_property(self.device, name)
-            if prop is None:
-                continue
-            try:
-                if kind == "switch":
-                    on = next((n for n, v in values.items() if v == "On"), None)
-                    if on is None:
-                        on = next((n for n, e in prop.elements.items()
-                                   if "manual" not in (e.label or n).lower()), None)
-                    if on and not prop.switch(on):
-                        self.indi.set_switch(self.device, name, on)
-                elif any(prop.value(n) != v for n, v in values.items()):
-                    self.indi.set_number(self.device, name, values)
-            except Exception as exc:
-                logger.warning("No se pudo restaurar %s: %s", name, exc)
+            if prop is not None and prop.state != STATE_BUSY:
+                restorable[name] = values
+        changed = [n for n, v in restorable.items() if not self._matches(n, v)]
+        if changed:
+            logger.info("Restaurando lo que cambió la captura: %s", ", ".join(changed))
+            # Se pasa todo el estado, no solo lo cambiado: _apply_values solo
+            # envía lo distinto, pero vigila todo por si restaurar una
+            # propiedad hace que el driver cambie otra.
+            self._apply_values(restorable, 10, "restauración")
 
     def _wait_capture(self, seq, timeout=15):
         """Espera un BLOB de captura posterior a ``seq``.

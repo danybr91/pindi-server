@@ -123,16 +123,19 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 - Reconexión automática: si `CONNECTION` pasa a Off sin que se llamara a `disconnect()`
   (driver caído y relanzado por indiserver), el watchdog reconecta cada 10 s.
 
-### Webcams `indi_v4l2_ccd` (probado en la Raspberry Pi con INDI 1.9.9)
-- En YUYV el driver descarta todos los frames del stream ("Invalid source buffer
-  size"); en Motion-JPEG va a ~9 fps a 1280x720 → `V4L2_STREAM_FORMAT=JPEG`.
-- En Motion-JPEG una exposición individual cuelga el driver; en YUYV funciona →
-  `snapshot()` cambia a `V4L2_SNAPSHOT_FORMAT=YUYV` y el stream vuelve a JPEG.
-- Al cambiar de formato el driver resetea la resolución: se re-selecciona la anterior.
-- Tras una exposición el driver deja la webcam en exposición manual (~2 fps):
-  `snapshot()` guarda y restaura "Auto Exposure" y "Exposure Time".
-- Cualquier cliente INDI nuevo (KStars, `getProperties`) que se conecte mientras
-  emite video tira el driver: de ahí la reconexión automática.
+### Agnóstico al driver
+- La app solo usa propiedades INDI estándar: **nunca** condicionar el código al
+  nombre de un driver, de un dispositivo o de una propiedad propia de un driver.
+- Detección de cámara/montura: `DRIVER_INFO.DRIVER_INTERFACE` (bits `CCD_INTERFACE`
+  / `TELESCOPE_INTERFACE`, llega antes de conectar); si falta, propiedades estándar.
+- Perfiles (`CameraController.presets()`, `PUT /api/camera/presets`): el usuario
+  guarda por dispositivo `{"stream"|"snapshot": {prop: {elem: valor}}}` desde el
+  panel INDI. `apply_preset()` los aplica en orden, espera el eco y hace una segunda
+  pasada si el driver deshace algo como efecto de otra propiedad.
+- `snapshot()` apunta las propiedades `rw` antes de exponer (`_writable_state`) y
+  restaura las que el driver cambió (`_restore_changed`), excepto `_RESTORE_SKIP`.
+- Los fallos de drivers concretos se documentan en el README (con el perfil que
+  los sortea), no se parchean en el código.
 
 ### TelescopeController (telescope.py)
 - Paro de seguridad: `move()` hay que repetirlo (<`TELESCOPE_MOTION_TIMEOUT`); un hilo
@@ -165,8 +168,6 @@ Todas las variables se sobrescriben por entorno con prefijo `PISERVER_`:
 | `PISERVER_API_TOKEN` | vacío | Token de acceso (vacío = API abierta) |
 | `PISERVER_DATA_DIR` | `data` | Ajustes persistentes |
 | `PISERVER_TELESCOPE_MOTION_TIMEOUT` | `1.0` | Paro de seguridad del movimiento manual (s) |
-| `PISERVER_V4L2_STREAM_FORMAT` | `JPEG` | Formato de captura V4L2 para el video (vacío = no tocar) |
-| `PISERVER_V4L2_SNAPSHOT_FORMAT` | `YUYV` | Formato de captura V4L2 para instantáneas (vacío = no tocar) |
 
 ## Docker
 

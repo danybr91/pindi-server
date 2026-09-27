@@ -151,6 +151,30 @@
         "responses": {"200": {"description": "Ajustes aplicados"}, "400": {"description": "Error"}}
       }
     },
+    "/api/camera/presets": {
+      "get": {
+        "summary": "Perfiles de propiedades INDI de la cámara activa",
+        "description": "Propiedades propias del driver que se aplican al arrancar el vídeo (stream) o antes de cada instantánea (snapshot). app_managed lista las que gestiona la app y no pueden ir en un perfil.",
+        "tags": ["Cámara"],
+        "responses": {"200": {"description": "Perfiles"}}
+      },
+      "put": {
+        "summary": "Guardar perfiles de la cámara activa",
+        "description": "Se guardan por dispositivo y se aplican la próxima vez que arranque el vídeo o se haga una instantánea.",
+        "tags": ["Cámara"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+            "type": "object",
+            "description": "Propiedades INDI por modo: {propiedad: {elemento: valor}}",
+            "properties": {
+              "stream": {"type": "object", "additionalProperties": {"type": "object"}},
+              "snapshot": {"type": "object", "additionalProperties": {"type": "object"}}
+            },
+            "example": {"stream": {"V4L2_FORMAT": {"Motion-JPEG": "On"}},
+                        "snapshot": {"V4L2_FORMAT": {"YUYV 4:2:2": "On"}}}
+          }}}},
+        "responses": {"200": {"description": "Perfiles guardados"}, "400": {"description": "Formato inválido"}}
+      }
+    },
     "/api/camera/property": {
       "post": {
         "summary": "Setter genérico de propiedad de cámara",
