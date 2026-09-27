@@ -6,7 +6,7 @@ control pasa por un servidor [INDI](https://indilib.org), el estándar libre de
 control de instrumentos astronómicos: la app funciona con cualquier cámara o
 montura que tenga driver INDI.
 
-![Pestaña Cámara: vídeo en vivo con retícula e histograma](docs/img/camara.png)
+![Pestaña Cámara: vídeo en vivo con exposímetro, ayuda de enfoque (lupa y gráfica) e histograma](docs/img/camara.png)
 
 | Telescopio y goto | Propiedades INDI | Móvil |
 |---|---|---|
@@ -140,6 +140,8 @@ Si un driver necesita ajustes propios para el vídeo o las capturas, se guardan
 en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md).
 
 ## Divulgación
+
+![Página para el público: vídeo y ficha del objeto](docs/img/ver.png)
 
 El enlace **👁 Público** de la cabecera abre `http://<ip>:8080/ver`: el vídeo a
 pantalla completa, sin controles, con la ficha del objeto del último goto
