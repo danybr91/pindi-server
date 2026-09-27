@@ -2,9 +2,16 @@
 import { $, api, act, deb, fillSelect, setBadge } from "./util.js";
 
 // ======================================================= estado y constantes
+// Paro de seguridad: mientras el botón está pulsado se repite /move; si el
+// servidor deja de recibirlo (red caída, pestaña cerrada) para la montura. Debe
+// ser bastante menor que PISERVER_TELESCOPE_MOTION_TIMEOUT (1 s por defecto).
+const MOVE_HEARTBEAT_MS = 300;
+// Posiciones del sistema solar: los planetas se mueven despacio.
+const SOLAR_REFRESH_MS = 60000;
+// Espera tras la última tecla antes de buscar en el catálogo.
+const SEARCH_DEBOUNCE_MS = 250;
+
 let _tel = null;
-// Paro de seguridad: mientras el botón está pulsado se repite /move cada 300 ms;
-// si el servidor deja de recibirlo (red caída, pestaña cerrada) para la montura.
 let _telDir = null, _telBeat = null;
 
 const fmtAlt = o => o.alt == null ? "" : o.alt.toFixed(0) + "°";
@@ -50,7 +57,7 @@ function telMove(dir) {
   _telDir = dir;
   $("telHalt").disabled = false;
   const send = () => api("POST", "/api/telescope/move", { dir }).catch(() => {});
-  send(); _telBeat = setInterval(send, 300);
+  send(); _telBeat = setInterval(send, MOVE_HEARTBEAT_MS);
 }
 
 // ---- goto: coordenadas sexagesimales o decimales ----
@@ -147,14 +154,14 @@ $("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_te
 $("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
 
 // ---- goto ----
-setInterval(loadSolar, 60000);  // los planetas se mueven despacio
+setInterval(loadSolar, SOLAR_REFRESH_MS);
 $("gotoSearch").oninput = deb(async () => {
   const q = $("gotoSearch").value.trim();
   if (!q) { $("gotoResults").innerHTML = ""; return; }
   let res = [];
   try { res = (await api("GET", "/api/sky/search?q=" + encodeURIComponent(q))).results; } catch (e) {}
   renderSearch(res);
-}, 250);
+}, SEARCH_DEBOUNCE_MS);
 $("gotoBtn").onclick = act(async () => {
   const ra = parseAngle($("gotoRa").value), dec = parseAngle($("gotoDec").value);
   if (!(ra >= 0 && ra < 24) || !(dec >= -90 && dec <= 90)) throw new Error("RA 0–24 h y DEC ±90° (decimal o HH:MM:SS)");
