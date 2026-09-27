@@ -127,25 +127,45 @@ def main():
     assert client.get("/recordings.zip?name=../config.py").status_code == 404
     print("OK: /recordings.zip")
 
-    # interfaz: la página, su CSS y todos los módulos JS que importa responden
+    # interfaz: cada página, su CSS y todos los módulos JS que importa responden
     import re
-    html = client.get("/").get_data(as_text=True)
-    pending = re.findall(r'(?:src|href)="(/static/[^"]+)"', html)
-    assert "/static/js/main.js" in pending and "/static/css/app.css" in pending, pending
-    seen = set()
-    while pending:
-        ref = pending.pop()
-        if ref in seen:
-            continue
-        seen.add(ref)
-        r = client.get(ref)
-        assert r.status_code == 200, ref
-        if ref.endswith(".js"):
-            base = ref.rsplit("/", 1)[0]
-            pending += [base + "/" + m for m in re.findall(r'from "\./([^"]+)"', r.get_data(as_text=True))]
-        r.close()
-    assert "/static/js/indi.js" in seen, seen
+
+    def page_files(url):
+        html = client.get(url).get_data(as_text=True)
+        pending = re.findall(r'(?:src|href)="(/static/[^"]+)"', html)
+        seen = set()
+        while pending:
+            ref = pending.pop()
+            if ref in seen:
+                continue
+            seen.add(ref)
+            r = client.get(ref)
+            assert r.status_code == 200, ref
+            if ref.endswith(".js"):
+                base = ref.rsplit("/", 1)[0]
+                pending += [base + "/" + m for m in re.findall(r'from "\./([^"]+)"', r.get_data(as_text=True))]
+            r.close()
+        return seen
+
+    seen = page_files("/")
+    assert {"/static/js/main.js", "/static/css/app.css", "/static/js/indi.js"} <= seen, seen
     print("OK: / y sus módulos (%d archivos)" % len(seen))
+    seen = page_files("/ver")
+    assert {"/static/js/viewer.js", "/static/js/frames.js", "/static/js/stack.js"} <= seen, seen
+    print("OK: /ver y sus módulos (%d archivos)" % len(seen))
+
+    # espectadores: recuento por id de página y ficha del objeto del goto
+    d = client.get("/api/viewer?id=a").get_json()["data"]
+    assert d == {"streaming": False, "target": None}, d
+    client.get("/api/viewer?id=b")
+    assert client.get("/api/status").get_json()["data"]["viewers"] == 2
+    app._target = {"name": "Júpiter"}
+    t = client.get("/api/viewer").get_json()["data"]["target"]
+    assert t["name"] == "Júpiter" and t["type"] == "Sistema solar" and t["distance_au"] > 3, t
+    app._target = {"name": "Objeto sin catálogo"}
+    assert client.get("/api/viewer").get_json()["data"]["target"] == {"name": "Objeto sin catálogo"}
+    app._target = None
+    print("OK: /api/viewer (espectadores y ficha)")
 
     # documentación Swagger: la página y todo lo que carga responden, y no usa
     # SwaggerUIStandalonePreset sin cargar su script (dejaba la página en blanco)
@@ -173,9 +193,19 @@ def main():
         r = client.post("/api/login", json={"token": "s3cret"})
         assert r.status_code == 200 and "pitel_token=s3cret" in r.headers.get("Set-Cookie", "")
         assert client.get("/api/status").status_code == 200  # la cookie queda en el cliente
+        # espectadores: la página siempre; sus datos, sin token solo con PUBLIC_VIEW
+        anon = app.app.test_client()
+        assert anon.get("/ver").status_code == 200
+        assert anon.get("/api/viewer").status_code == 401
+        config.PUBLIC_VIEW = True
+        assert anon.get("/api/viewer").status_code == 200
+        assert anon.get("/stream/frame").status_code == 204
+        assert anon.get("/api/status").status_code == 401, "el control sigue cerrado"
+        assert anon.post("/api/telescope/goto", json={"ra": 1, "dec": 1}).status_code == 401
     finally:
         config.API_TOKEN = ""
-    print("OK: token de acceso")
+        config.PUBLIC_VIEW = False
+    print("OK: token de acceso (y vista pública)")
 
     app.indi.stop()
     print("SMOKE OK")

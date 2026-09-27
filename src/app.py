@@ -119,7 +119,11 @@ def _select_devices():
 
 threading.Thread(target=_select_devices, daemon=True, name="select-devices").start()
 
-_PUBLIC_PATHS = {"/", "/api/login", "/api/docs/", "/favicon.ico"}
+# Páginas sin datos (la interfaz pide el token al cargar lo demás).
+_PUBLIC_PATHS = {"/", "/ver", "/api/login", "/api/docs/", "/favicon.ico"}
+# Datos de la página de espectadores (solo lectura): abiertos sin token si
+# PISERVER_PUBLIC_VIEW lo permite.
+_VIEWER_PATHS = {"/api/viewer", "/stream/frame"}
 
 
 def _token_ok(token):
@@ -136,7 +140,8 @@ def _check_token():
     (interfaz y Swagger, sin datos): la API, el video y las descargas no.
     """
     if not config.API_TOKEN or request.path in _PUBLIC_PATHS \
-            or request.path.startswith("/static/"):
+            or request.path.startswith("/static/") \
+            or (config.PUBLIC_VIEW and request.path in _VIEWER_PATHS):
         return None
     token = (request.headers.get("X-Api-Token") or request.args.get("token")
              or request.cookies.get("pitel_token"))
@@ -962,9 +967,13 @@ def api_telescope_goto():
     Examples
     --------
     POST /api/telescope/goto
-    Body: {"ra": 18.6, "dec": 38.78}
+    Body: {"ra": 18.6, "dec": 38.78, "name": "Vega"}
     # Apunta a la estrella Vega
+
+    ``name`` (opcional) es el objeto elegido en el catálogo: la página de
+    espectadores muestra su ficha. Sin él, el objetivo queda sin nombre.
     """
+    global _target
     payload = request.get_json(silent=True) or {}
     try:
         ra = float(payload["ra"])
@@ -975,6 +984,8 @@ def api_telescope_goto():
         tel.goto(ra, dec)
     except TelescopeError as exc:
         return _json_err(str(exc))
+    name = str(payload.get("name") or "").strip()
+    _target = {"name": name[:80]} if name else None
     return _json_ok()
 
 
@@ -1290,7 +1301,68 @@ def _status():
         "telescope": tel.status(),
         "recording": rec.status(),
         "devices": _available_devices(),
+        "viewers": _viewer_count(),
+        "target": _target,
     }
+
+
+# ------------------------------------------------------------- espectadores
+# Objeto del último goto con nombre ({"name": ...}) y páginas de espectador
+# abiertas (id → último aviso). Cada página se identifica con un id propio:
+# detrás de Docker o de un proxy todas las IP pueden parecer la misma.
+_target = None
+_viewers = {}
+_viewers_lock = threading.Lock()
+
+
+def _viewer_count():
+    limit = time.monotonic() - config.VIEWER_TIMEOUT
+    with _viewers_lock:
+        for vid in [v for v, seen in _viewers.items() if seen < limit]:
+            del _viewers[vid]
+        return len(_viewers)
+
+
+def _target_card():
+    """Ficha del objeto actual, calculada ahora (altura, fase...)."""
+    if not _target:
+        return None
+    try:
+        found = sky.search(_target["name"], limit=1, site=tel.site())
+    except sky.SkyError:
+        found = []
+    if found and sky.fold(found[0]["name"]) == sky.fold(_target["name"]):
+        return found[0]
+    return {"name": _target["name"]}
+
+
+@app.route("/ver")
+def viewer_page():
+    """Página de espectadores: vídeo y ficha del objeto, sin controles."""
+    return app.send_static_file("viewer.html")
+
+
+@app.route("/api/viewer")
+def api_viewer():
+    """Estado para la página de espectadores (ligero; la página pregunta cada 5 s).
+
+    Parameters (query string)
+    -------------------------
+    id : str
+        Identificador de la página (para contar espectadores).
+
+    Returns
+    -------
+    JSON
+        ``{"streaming": bool, "target": obj|null}``. ``target`` tiene el
+        formato de ``/api/sky/search`` (o solo ``name`` si no está en el
+        catálogo).
+    """
+    vid = request.args.get("id", "")[:64]
+    if vid:
+        with _viewers_lock:
+            _viewers[vid] = time.monotonic()
+    return _json_ok({"streaming": bool(cam.connected and cam.streaming), "target": _target_card()})
 
 
 @app.route("/api/events")

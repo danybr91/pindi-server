@@ -1,5 +1,6 @@
 // Vídeo en vivo, zoom/retícula/pantalla completa, auto-estirado e histograma.
-import { $, api, imageRect, sleep, store } from "./util.js";
+import { $, api, imageRect, store } from "./util.js";
+import { playFrames } from "./frames.js";
 import * as exposure from "./exposure.js";
 import * as focus from "./focus.js";
 import * as stack from "./stack.js";
@@ -7,7 +8,7 @@ import * as stack from "./stack.js";
 // ======================================================= estado y constantes
 // ---- vídeo ----
 const view = $("view");
-let _videoOn = false, _videoGen = 0, _frameTimes = [];
+let _videoOn = false, _stopFrames = null, _frameTimes = [];
 
 // ---- zoom / retícula / pantalla ----
 const stage = $("stage"), viewport = $("viewport");
@@ -54,48 +55,25 @@ export function update(cam, recording, telescope) {
 
 // ======================================================= funciones privadas
 // ---- vídeo ----
-// Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
-// frame nuevo, así que se pide uno tras otro sin duplicados (una petición por
-// frame real). Se pinta en un <img> con object-fit: contain, que el navegador
-// decodifica y escala por hardware sin deformar la imagen.
-async function videoLoop(gen) {
-  while (_videoOn && gen === _videoGen) {
-    try {
-      const resp = await fetch("/stream/frame?next=1", { cache: "no-store" });
-      if (resp.status !== 200) { await sleep(500); continue; }
-      // blob: URL local; se libera (revokeObjectURL) al pintar el siguiente,
-      // si no cada frame de ~150 KB se quedaría en memoria.
-      const url = URL.createObjectURL(await resp.blob());
-      if (!_videoOn || gen !== _videoGen) { URL.revokeObjectURL(url); break; }
-      const old = view.src;
-      view.src = url;
-      // Espera a que el frame esté decodificado antes de liberar el anterior:
-      // así no hay parpadeo entre frames.
-      await view.decode().catch(() => {});
-      if (old) URL.revokeObjectURL(old);
-      focus.onFrame();
-      stack.onFrame(view);
-      const now = performance.now();
-      _frameTimes.push(now);
-      while (_frameTimes.length && now - _frameTimes[0] > 3000) _frameTimes.shift();
-    } catch (e) {
-      await sleep(1000);
-    }
-  }
-}
-// _videoGen identifica el bucle vigente: si se para y se vuelve a arrancar
-// rápido, el bucle viejo lo detecta y termina (no quedan dos pidiendo frames).
+// Se pinta en un <img> con object-fit: contain, que el navegador decodifica y
+// escala por hardware sin deformar la imagen.
 function startVideo() {
   if (_videoOn) return;
   _videoOn = true; _frameTimes = [];
   $("stageMsg").style.display = "none";
-  videoLoop(++_videoGen);
+  _stopFrames = playFrames(view, onFrame);
 }
 function stopVideo() {
   _videoOn = false;
-  if (view.src) URL.revokeObjectURL(view.src);
-  view.removeAttribute("src");
+  if (_stopFrames) { _stopFrames(); _stopFrames = null; }
   $("stageMsg").style.display = "";
+}
+function onFrame() {
+  focus.onFrame();
+  stack.onFrame(view);
+  const now = performance.now();
+  _frameTimes.push(now);
+  while (_frameTimes.length && now - _frameTimes[0] > 3000) _frameTimes.shift();
 }
 function clientFps() {
   const n = _frameTimes.length;

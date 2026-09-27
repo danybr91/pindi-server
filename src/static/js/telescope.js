@@ -13,6 +13,9 @@ const SEARCH_DEBOUNCE_MS = 250;
 
 let _tel = null;
 let _telDir = null, _telBeat = null;
+// Objeto elegido en el goto y las coordenadas con que rellenó los campos: si
+// no se han tocado, el goto lleva su nombre (ficha para los espectadores).
+let _picked = null;
 
 const fmtAlt = o => o.alt == null ? "" : o.alt.toFixed(0) + "°";
 
@@ -92,6 +95,7 @@ function selectObject(o) {
   if (o.body === "sun" && !confirm("⚠ Apuntar al Sol sin un filtro solar homologado delante del tubo " +
       "destruye la cámara y puede causar ceguera. ¿Continuar?")) return;
   $("gotoRa").value = fmtSexa(o.ra, true); $("gotoDec").value = fmtSexa(o.dec, false);
+  _picked = { name: o.name, ra: $("gotoRa").value, dec: $("gotoDec").value };
   $("gotoInfo").textContent = o.name + " · " + describe(o);
   $("recLabel").value = o.name;  // nombre de las grabaciones de este objeto
   $("gotoInfo").classList.toggle("err", o.alt != null && o.alt < 0);
@@ -165,6 +169,8 @@ $("gotoSearch").oninput = deb(async () => {
 $("gotoBtn").onclick = act(async () => {
   const ra = parseAngle($("gotoRa").value), dec = parseAngle($("gotoDec").value);
   if (!(ra >= 0 && ra < 24) || !(dec >= -90 && dec <= 90)) throw new Error("RA 0–24 h y DEC ±90° (decimal o HH:MM:SS)");
-  await api("POST", "/api/telescope/goto", { ra, dec });
+  const name = _picked && _picked.ra === $("gotoRa").value && _picked.dec === $("gotoDec").value
+    ? _picked.name : undefined;
+  await api("POST", "/api/telescope/goto", { ra, dec, name });
   $("gotoMsg").textContent = "Goto enviado";
 }, $("gotoMsg"));

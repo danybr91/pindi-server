@@ -99,6 +99,16 @@ confianza). Si se define, la API, el video y las descargas exigen el token
 (cabecera ``X-Api-Token``, ``?token=`` o la cookie que pone ``/api/login``).
 """
 
+PUBLIC_VIEW = _env("PISERVER_PUBLIC_VIEW", default="0").lower() in ("1", "true", "yes", "on")
+"""bool: Con token, deja abiertos sin él los datos de la página de
+espectadores (``/ver``): el vídeo y la ficha del objeto, sin ningún control. Para divulgación: el
+público mira y solo quien tiene el token maneja el equipo. Sin token todo
+está abierto igualmente."""
+
+VIEWER_TIMEOUT = 15.0
+"""float: Segundos sin noticias de una página de espectador para dejar de
+contarla (la página pregunta cada 5 s)."""
+
 DATA_DIR = os.path.join(PROJECT_DIR, _env("PISERVER_DATA_DIR", default="data"))
 """str: Directorio de datos persistentes (``settings.json`` con los
 ajustes elegidos por el usuario: dispositivos, exposiciones, gain...)."""

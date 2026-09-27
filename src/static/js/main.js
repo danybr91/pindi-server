@@ -38,6 +38,8 @@ function setTabDot(name, state) { $("tabDot-" + name).className = "dot " + state
 function applyStatus(s) {
   setBadge($("bIndi"), s.indi_connected ? "on" : "off", "INDI: " + (s.indi_connected ? "conectado" : "sin conexión"));
   video.update(s.camera, s.recording, s.telescope);
+  $("bView").textContent = "\u{1F441} Público" + (s.viewers ? " · " + s.viewers : "");
+  $("bView").classList.toggle("on", s.viewers > 0);
   setTabDot("camera", camera.update(s));
   setTabDot("telescope", telescope.update(s));
 }

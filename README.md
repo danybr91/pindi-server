@@ -31,6 +31,8 @@ montura que tenga driver INDI.
   posiciones del sistema solar van incluidos: **no necesita internet**.
 - **Pestaña INDI**: todas las propiedades de cualquier driver, para ajustar lo
   que la interfaz no muestra.
+- **Divulgación**: una página para el público (`/ver`) con el vídeo a pantalla
+  completa y la ficha del objeto que se está mirando, sin ningún control.
 - Ajustes recordados, modo nocturno (rojo) y token de acceso opcional.
 
 ## Instalación
@@ -137,6 +139,19 @@ apila los mejores frames en el ordenador con
 Si un driver necesita ajustes propios para el vídeo o las capturas, se guardan
 en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md).
 
+## Divulgación
+
+El enlace **👁 Público** de la cabecera abre `http://<ip>:8080/ver`: el vídeo a
+pantalla completa, sin controles, con la ficha del objeto del último goto
+(tamaño aparente, fase, distancia y cuánto tarda su luz en llegar). Sirve para
+un proyector o para que el público lo siga en su móvil; la cabecera cuenta
+cuántas personas lo están viendo. El botón ✦ de esa página apila el vídeo para
+enseñar objetos débiles.
+
+Para que el público solo pueda mirar, define un token de operador
+(`PISERVER_API_TOKEN`) y abre la vista pública con `PISERVER_PUBLIC_VIEW=1`:
+sin el token nadie puede mover la montura ni cambiar la cámara.
+
 ## Configuración
 
 Se configura con variables de entorno (en Docker, en la sección `environment`
@@ -147,6 +162,7 @@ de `docker-compose.yml`). Las más útiles:
 | `INDI_HOST` / `INDI_PORT` | `127.0.0.1` / `7624` | dónde está el servidor INDI |
 | `PISERVER_PORT` | `8080` | puerto de la web |
 | `PISERVER_API_TOKEN` | vacío | si se define, la web y la API piden este token; vacío, quedan abiertas a la red local |
+| `PISERVER_PUBLIC_VIEW` | `0` | con `1` y un token, la página `/ver` se puede ver sin token (solo mirar) |
 | `PISERVER_CAMERA_DEVICE` | `CCD Simulator` | cámara al arrancar (la elegida en la web se recuerda) |
 | `PISERVER_TELESCOPE_DEVICE` | `Telescope Simulator` | montura al arrancar (ídem) |
 | `PISERVER_RECORDINGS_DIR` | `recordings` | carpeta de grabaciones e instantáneas |

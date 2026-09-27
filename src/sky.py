@@ -71,7 +71,7 @@ def _load_ephemeris():
     return _ephemeris
 
 
-def _fold(text):
+def fold(text):
     """Minúsculas, sin tildes ni espacios: "Júpiter" y "jupiter", "M 42" y "m42"."""
     text = unicodedata.normalize("NFKD", text.lower())
     return "".join(c for c in text if c.isalnum())
@@ -87,7 +87,7 @@ def _load_catalog():
             for names, kind, ra, dec, mag, size, const in data["objects"]:
                 objects.append({"names": names, "type": kind, "ra_j2000": ra, "dec_j2000": dec,
                                 "mag": mag, "size": size, "const": const,
-                                "keys": [_fold(n) for n in names]})
+                                "keys": [fold(n) for n in names]})
             _catalog = objects
     return _catalog
 
@@ -211,7 +211,8 @@ def body_position(body, t=None, site=None):
     -------
     dict
         ``ra``/``dec`` de la fecha (horas/grados), ``diameter`` (segundos de
-        arco), ``illuminated`` (0-1) y, con ``site``, ``alt``/``az``.
+        arco), ``illuminated`` (0-1), ``distance_au`` y, con ``site``,
+        ``alt``/``az``.
     """
     t = time.time() if t is None else t
     ra_deg, dec, illuminated, dist_au = _interpolate(body, t)
@@ -223,6 +224,7 @@ def body_position(body, t=None, site=None):
         "name": NAMES[body], "body": body, "type": "Sistema solar", "ra": ra, "dec": dec,
         "diameter": round(math.degrees(2 * math.asin(_DIAMETER_KM[body] / 2 / dist_km)) * 3600.0, 1),
         "illuminated": None if body == "sun" else round(illuminated, 3),
+        "distance_au": round(dist_au, 6),
     }, t, site)
 
 
@@ -237,12 +239,12 @@ def search(query, limit=15, t=None, site=None):
     """Busca por nombre (planetas y catálogo). Primero las coincidencias exactas,
     luego las que empiezan por el texto y luego las que lo contienen."""
     t = time.time() if t is None else t
-    q = _fold(query)
+    q = fold(query)
     if not q:
         return []
     ranked = []
     for body in BODIES:
-        keys = (body, _fold(NAMES[body]))
+        keys = (body, fold(NAMES[body]))
         if any(k.startswith(q) for k in keys):
             ranked.append((0 if q in keys else 1, -1.0, ("body", body)))
     for obj in _load_catalog():

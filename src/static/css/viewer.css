@@ -1,0 +1,20 @@
+/* Página de espectadores (viewer.html): el vídeo ocupa toda la pantalla y la
+   ficha del objeto va encima, legible desde lejos en un proyector. */
+html, body { height:100%; }
+body { background:#000; overflow:hidden; }
+#stage { position:fixed; inset:0; }
+#view, #stackView { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+#stackView { display:none; }
+#stage.stacking #stackView { display:block; }
+#stage.stacking #view { visibility:hidden; }
+#card { position:absolute; left:16px; bottom:16px; max-width:min(520px, calc(100% - 32px));
+        background:rgba(0,0,0,.6); border-radius:10px; padding:12px 16px; }
+#card h1 { margin:0; font-size:clamp(22px, 4vw, 40px); line-height:1.1; }
+#cardType { color:var(--accent); font-size:clamp(14px, 2vw, 20px); margin-top:2px; }
+#cardInfo { color:var(--dim); font-size:clamp(13px, 1.6vw, 17px); margin-top:6px; }
+#viewTools { position:absolute; top:12px; right:12px; display:flex; gap:6px; align-items:center; }
+#viewTools button { background:rgba(20,26,38,.85); }
+#stackOvl { display:none; color:#cfe3ff; font:12px ui-monospace, monospace; background:rgba(0,0,0,.55);
+            padding:4px 8px; border-radius:6px; }
+#stackOvl button { padding:0 6px; font-size:11px; }
+#stage.stacking #stackOvl { display:inline-block; }

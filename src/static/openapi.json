@@ -168,6 +168,15 @@
         "responses": {"200": {"description": "{results: [...], site: bool}"}}
       }
     },
+    "/api/viewer": {
+      "get": {
+        "summary": "Estado para la página de espectadores (/ver)",
+        "description": "Si hay vídeo y la ficha del objeto del último goto con nombre. Con PISERVER_API_TOKEN, queda abierto sin token si PISERVER_PUBLIC_VIEW=1 (igual que /ver y /stream/frame).",
+        "tags": ["Cielo"],
+        "parameters": [{"name": "id", "in": "query", "schema": {"type": "string"}, "description": "Identificador de la página, para contar espectadores"}],
+        "responses": {"200": {"description": "{streaming: bool, target: obj|null}"}}
+      }
+    },
     "/api/camera/roi": {
       "post": {
         "summary": "Recortar el stream (ROI)",
@@ -360,7 +369,8 @@
             "required": ["ra", "dec"],
             "properties": {
               "ra": {"type": "number", "description": "Ascensión recta en horas (0-24)"},
-              "dec": {"type": "number", "description": "Declinación en grados (-90 a 90)"}
+              "dec": {"type": "number", "description": "Declinación en grados (-90 a 90)"},
+              "name": {"type": "string", "description": "Objeto elegido en el catálogo (opcional): la página de espectadores muestra su ficha"}
             }
           }}}
         },
