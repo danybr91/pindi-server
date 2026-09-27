@@ -1,19 +1,8 @@
 // Pestaña Cámara: conexión, ajustes construidos desde INDI, capturas y grabación.
 import { $, api, act, deb, fillSelect, fmtBytes, fmtDur, setBadge, store } from "./util.js";
 
+// ======================================================= estado y constantes
 let _cam = null;
-
-$("camConnect").onclick = act(async function() {
-  this.disabled = true;
-  try { await api("POST", "/api/camera/" + (_cam && _cam.connected ? "disconnect" : "connect")); }
-  finally { this.disabled = false; }
-}, $("camErr"));
-$("camStream").onclick = act(async () => {
-  await api("POST", "/api/camera/stream/" + (_cam && _cam.streaming ? "stop" : "start"));
-}, $("camErr"));
-$("camSnapshot").onclick = act(async () => { await api("POST", "/api/camera/snapshot", {}); }, $("capMsg"));
-$("capAbort").onclick = act(async () => { await api("POST", "/api/camera/snapshot/abort"); }, $("capMsg"));
-$("camDevice").onchange = act(async function() { await api("POST", "/api/camera/device", { device: this.value }); }, $("camErr"));
 
 // ---- controles de cámara construidos desde INDI ----
 const _CAM_LABELS = { exposure: "Exp. captura", stream_exposure: "Exp. stream", gain: "Gain", offset: "Offset",
@@ -21,6 +10,70 @@ const _CAM_LABELS = { exposure: "Exp. captura", stream_exposure: "Exp. stream", 
 const _CAM_ORDER = ["exposure", "stream_exposure", "gain", "offset", "binning", "frame_type", "temperature"];
 const _EXPOSURE_PRESETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300];
 const _camSig = {};
+
+// ---- grabaciones ----
+// Selección de archivos: se conserva aunque la lista se vuelva a pintar (el
+// servidor la reenvía por SSE cada vez que cambia).
+const _selected = new Set();
+let _files = [];
+
+// =============================================================== API pública
+export function renderRecordings(files) {
+  _files = files;
+  const names = new Set(files.map(f => f.name));
+  [..._selected].forEach(n => { if (!names.has(n)) _selected.delete(n); });
+  const list = $("recList"); list.innerHTML = "";
+  files.slice().sort((a, b) => b.mtime - a.mtime).forEach(f => {
+    const d = document.createElement("div");
+    d.innerHTML = "<input type='checkbox'><a download></a><span class='grow'></span><span></span>";
+    const box = d.querySelector("input");
+    box.checked = _selected.has(f.name);
+    box.onchange = () => { if (box.checked) _selected.add(f.name); else _selected.delete(f.name); updateRecBar(); };
+    const a = d.querySelector("a");
+    a.href = "/recordings/" + encodeURIComponent(f.name); a.textContent = f.name;
+    d.querySelector("span:not(.grow)").textContent = fmtBytes(f.size);
+    list.appendChild(d);
+  });
+  $("recCount").textContent = files.length ? files.length : "";
+  updateRecBar();
+}
+
+export function update(s) {
+  fillSelect($("camDevice"), s.devices.cameras, s.devices.active_camera);
+  const cam = _cam = s.camera;
+  setBadge($("bCam"), cam.connected ? "on" : "off", "Cámara: " + (cam.connected ? "conectada" : "apagada"));
+  $("camConnect").textContent = cam.connected ? "Desconectar" : "Conectar";
+  $("camConnect").classList.toggle("primary", !cam.connected);
+  $("camStream").classList.toggle("active", !!cam.streaming);
+  $("camStream").disabled = !cam.connected;
+  if (cam.connected) renderCamProps(cam.properties); else $("camProps").innerHTML = "";
+
+  const cap = cam.capture || { state: "idle" };
+  const exposing = cap.state === "exposing";
+  $("camSnapshot").disabled = !cam.connected || exposing;
+  $("capAbort").style.display = exposing ? "" : "none";
+  $("capOvl").style.display = exposing ? "block" : "none";
+  if (exposing) {
+    const txt = cap.remaining > 0 ? "Exponiendo " + cap.exposure + " s · quedan " + cap.remaining.toFixed(1) + " s"
+                                  : "Descargando imagen…";
+    $("capOvl").textContent = "📸 " + txt; $("capMsg").textContent = txt; $("capMsg").classList.remove("err");
+  } else if (cap.state === "done") { $("capMsg").textContent = "Guardada: " + cap.file; $("capMsg").classList.remove("err"); }
+  else if (cap.state === "error") { $("capMsg").textContent = cap.error; $("capMsg").classList.add("err"); }
+
+  const rec = s.recording || {};
+  $("recStart").disabled = !!rec.recording || !cam.connected;
+  $("recStop").disabled = !rec.recording;
+  setBadge($("bRec"), rec.recording ? "off" : "", rec.recording ? "● Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
+  if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + (rec.limit ? " / " + fmtDur(rec.limit) : "") +
+    " · " + rec.frames + " frames" + (rec.fps ? " · " + rec.fps + " fps" : "");
+  $("recLimit").disabled = !!rec.recording;
+
+  // Punto de estado en la pestaña: se ve desde cualquier otra pestaña.
+  return !cam.connected ? "" : rec.recording || exposing ? "Busy" : "Ok";
+}
+
+// ======================================================= funciones privadas
+// ---- controles de cámara construidos desde INDI ----
 function sendCamProp(name, value) { return act(() => api("POST", "/api/camera/property", { name, value }), $("camErr"))(); }
 function fmtNum(v, step) { return (+v).toFixed(step >= 1 ? 0 : 2); }
 
@@ -79,7 +132,33 @@ function renderCamProps(props) {
   c.querySelectorAll("[data-prop]").forEach(r => { if (!names.includes(r.dataset.prop)) { r.remove(); delete _camSig[r.dataset.prop]; } });
 }
 
-// ---------------------------------------------------------------- grabación
+// ---- grabaciones ----
+function updateRecBar() {
+  const n = _selected.size;
+  $("recBar").hidden = !_files.length;
+  $("recAll").checked = n > 0 && n === _files.length;
+  $("recAll").indeterminate = n > 0 && n < _files.length;
+  $("recSel").textContent = n ? n + " de " + _files.length : "";
+  $("recZip").textContent = n ? "Descargar (" + n + ")" : "Descargar todo";
+  $("recDel").disabled = !n;
+  $("recDel").textContent = n ? "Borrar (" + n + ")" : "Borrar";
+}
+
+// =================================================== inicialización (inline)
+// ---- conexión, vídeo y capturas ----
+$("camConnect").onclick = act(async function() {
+  this.disabled = true;
+  try { await api("POST", "/api/camera/" + (_cam && _cam.connected ? "disconnect" : "connect")); }
+  finally { this.disabled = false; }
+}, $("camErr"));
+$("camStream").onclick = act(async () => {
+  await api("POST", "/api/camera/stream/" + (_cam && _cam.streaming ? "stop" : "start"));
+}, $("camErr"));
+$("camSnapshot").onclick = act(async () => { await api("POST", "/api/camera/snapshot", {}); }, $("capMsg"));
+$("capAbort").onclick = act(async () => { await api("POST", "/api/camera/snapshot/abort"); }, $("capMsg"));
+$("camDevice").onchange = act(async function() { await api("POST", "/api/camera/device", { device: this.value }); }, $("camErr"));
+
+// ---- grabación ----
 // Duración fija y nombre del objeto: en planetaria se graban tandas de
 // 60-90 s por objeto (Júpiter_20260927_2130.avi) para apilarlas después.
 $("recStart").onclick = act(async () => {
@@ -92,20 +171,7 @@ $("recStop").onclick = act(async () => {
   $("recDur").textContent = "Guardado: " + fmtDur(info.duration) + " · " + info.frames + " frames";
 }, $("recDur"));
 
-// Selección de archivos: se conserva aunque la lista se vuelva a pintar (el
-// servidor la reenvía por SSE cada vez que cambia).
-const _selected = new Set();
-let _files = [];
-function updateRecBar() {
-  const n = _selected.size;
-  $("recBar").hidden = !_files.length;
-  $("recAll").checked = n > 0 && n === _files.length;
-  $("recAll").indeterminate = n > 0 && n < _files.length;
-  $("recSel").textContent = n ? n + " de " + _files.length : "";
-  $("recZip").textContent = n ? "Descargar (" + n + ")" : "Descargar todo";
-  $("recDel").disabled = !n;
-  $("recDel").textContent = n ? "Borrar (" + n + ")" : "Borrar";
-}
+// ---- lista de grabaciones ----
 $("recAll").onchange = () => {
   _selected.clear();
   if ($("recAll").checked) _files.forEach(f => _selected.add(f.name));
@@ -127,58 +193,3 @@ $("recDel").onclick = async () => {
   }
   updateRecBar();
 };
-
-export function renderRecordings(files) {
-  _files = files;
-  const names = new Set(files.map(f => f.name));
-  [..._selected].forEach(n => { if (!names.has(n)) _selected.delete(n); });
-  const list = $("recList"); list.innerHTML = "";
-  files.slice().sort((a, b) => b.mtime - a.mtime).forEach(f => {
-    const d = document.createElement("div");
-    d.innerHTML = "<input type='checkbox'><a download></a><span class='grow'></span><span></span>";
-    const box = d.querySelector("input");
-    box.checked = _selected.has(f.name);
-    box.onchange = () => { if (box.checked) _selected.add(f.name); else _selected.delete(f.name); updateRecBar(); };
-    const a = d.querySelector("a");
-    a.href = "/recordings/" + encodeURIComponent(f.name); a.textContent = f.name;
-    d.querySelector("span:not(.grow)").textContent = fmtBytes(f.size);
-    list.appendChild(d);
-  });
-  $("recCount").textContent = files.length ? files.length : "";
-  updateRecBar();
-}
-
-// ------------------------------------------------------------------ estado
-export function update(s) {
-  fillSelect($("camDevice"), s.devices.cameras, s.devices.active_camera);
-  const cam = _cam = s.camera;
-  setBadge($("bCam"), cam.connected ? "on" : "off", "Cámara: " + (cam.connected ? "conectada" : "apagada"));
-  $("camConnect").textContent = cam.connected ? "Desconectar" : "Conectar";
-  $("camConnect").classList.toggle("primary", !cam.connected);
-  $("camStream").classList.toggle("active", !!cam.streaming);
-  $("camStream").disabled = !cam.connected;
-  if (cam.connected) renderCamProps(cam.properties); else $("camProps").innerHTML = "";
-
-  const cap = cam.capture || { state: "idle" };
-  const exposing = cap.state === "exposing";
-  $("camSnapshot").disabled = !cam.connected || exposing;
-  $("capAbort").style.display = exposing ? "" : "none";
-  $("capOvl").style.display = exposing ? "block" : "none";
-  if (exposing) {
-    const txt = cap.remaining > 0 ? "Exponiendo " + cap.exposure + " s · quedan " + cap.remaining.toFixed(1) + " s"
-                                  : "Descargando imagen…";
-    $("capOvl").textContent = "📸 " + txt; $("capMsg").textContent = txt; $("capMsg").classList.remove("err");
-  } else if (cap.state === "done") { $("capMsg").textContent = "Guardada: " + cap.file; $("capMsg").classList.remove("err"); }
-  else if (cap.state === "error") { $("capMsg").textContent = cap.error; $("capMsg").classList.add("err"); }
-
-  const rec = s.recording || {};
-  $("recStart").disabled = !!rec.recording || !cam.connected;
-  $("recStop").disabled = !rec.recording;
-  setBadge($("bRec"), rec.recording ? "off" : "", rec.recording ? "● Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
-  if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + (rec.limit ? " / " + fmtDur(rec.limit) : "") +
-    " · " + rec.frames + " frames" + (rec.fps ? " · " + rec.fps + " fps" : "");
-  $("recLimit").disabled = !!rec.recording;
-
-  // Punto de estado en la pestaña: se ve desde cualquier otra pestaña.
-  return !cam.connected ? "" : rec.recording || exposing ? "Busy" : "Ok";
-}

@@ -1,16 +1,60 @@
 // Vídeo en vivo, zoom/retícula/pantalla completa, filtros de vista e histograma.
 import { $, api, sleep, store } from "./util.js";
 
-// ------------------------------------------------------------------ vídeo
+// ======================================================= estado y constantes
+// ---- vídeo ----
+const view = $("view");
+let _videoOn = false, _videoGen = 0, _frameTimes = [];
+
+// ---- zoom / retícula / pantalla ----
+const stage = $("stage"), viewport = $("viewport");
+let zoom = 1, panX = 0, panY = 0;
+let _drag = null;
+
+// ---- recorte (ROI) ----
+let _roi = null;
+
+// ---- filtros de vista ----
+const _VIEW = { vBlack: 0, vWhite: 1, vGamma: 1, vBright: 1, vContrast: 1, vSat: 1 };
+let _bypass = false;
+
+// ---- histograma ----
+const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
+const hg = $("histo").getContext("2d");
+let _hist = null;
+
+// ---- enfoque ----
+const fcv = document.createElement("canvas"), fctx = fcv.getContext("2d", { willReadFrequently: true });
+let _bestFocus = 0, _focusTimer = null;
+
+// =============================================================== API pública
+// Estado de la cámara → vídeo y superposiciones (fps, resolución, mensaje).
+export function update(cam) {
+  const wantVideo = cam.connected && cam.streaming;
+  if (wantVideo !== _videoOn) { if (wantVideo) startVideo(); else stopVideo(); }
+  const info = [];
+  if (wantVideo) {
+    info.push(clientFps().toFixed(1) + " fps");
+    if (view.naturalWidth) info.push(view.naturalWidth + "×" + view.naturalHeight);
+    if (cam.frame_age != null) info.push("frame " + cam.frame_age.toFixed(1) + " s");
+  }
+  if (cam.connected && cam.sensor_temperature != null) info.push(cam.sensor_temperature.toFixed(1) + " °C");
+  $("info").textContent = info.join(" · ");
+  $("info").style.display = info.length ? "" : "none";
+  $("drvMsg").textContent = cam.connected ? (cam.message || "") : "";
+  const sf = cam.stream_frame;
+  $("tRoiReset").hidden = !(sf && (sf.width < sf.max_width || sf.height < sf.max_height));
+  $("tRoi").hidden = !sf;
+}
+
+// ======================================================= funciones privadas
+// ---- vídeo ----
 // Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
 // frame nuevo, así que se pide uno tras otro sin duplicados.
 // Antes se pedía un frame en cada requestAnimationFrame (~60 peticiones/s con
 // una cámara de 10 fps) y se pintaba en un <canvas> estirado (imagen
 // deformada). Ahora hay una petición por frame real y un <img> con
 // object-fit: contain, que el navegador decodifica y escala por hardware.
-const view = $("view");
-let _videoOn = false, _videoGen = 0, _frameTimes = [];
-
 async function videoLoop(gen) {
   while (_videoOn && gen === _videoGen) {
     try {
@@ -53,64 +97,21 @@ function clientFps() {
   return n > 1 ? (n - 1) * 1000 / (_frameTimes[n - 1] - _frameTimes[0]) : 0;
 }
 
-// Estado de la cámara → vídeo y superposiciones (fps, resolución, mensaje).
-export function update(cam) {
-  const wantVideo = cam.connected && cam.streaming;
-  if (wantVideo !== _videoOn) { if (wantVideo) startVideo(); else stopVideo(); }
-  const info = [];
-  if (wantVideo) {
-    info.push(clientFps().toFixed(1) + " fps");
-    if (view.naturalWidth) info.push(view.naturalWidth + "×" + view.naturalHeight);
-    if (cam.frame_age != null) info.push("frame " + cam.frame_age.toFixed(1) + " s");
-  }
-  if (cam.connected && cam.sensor_temperature != null) info.push(cam.sensor_temperature.toFixed(1) + " °C");
-  $("info").textContent = info.join(" · ");
-  $("info").style.display = info.length ? "" : "none";
-  $("drvMsg").textContent = cam.connected ? (cam.message || "") : "";
-  const sf = cam.stream_frame;
-  $("tRoiReset").hidden = !(sf && (sf.width < sf.max_width || sf.height < sf.max_height));
-  $("tRoi").hidden = !sf;
-}
-
-// --------------------------------------------------- zoom / retícula / pantalla
-const stage = $("stage"), viewport = $("viewport");
-let zoom = 1, panX = 0, panY = 0;
+// ---- zoom / retícula / pantalla ----
 function applyZoom() {
   if (zoom <= 1) { zoom = 1; panX = panY = 0; }
   viewport.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + zoom + ")";
   $("zReset").textContent = zoom === 1 ? "1:1" : zoom.toFixed(1) + "×";
 }
-$("zIn").onclick = () => { zoom = Math.min(16, zoom * 1.5); panX *= 1.5; panY *= 1.5; applyZoom(); };
-$("zOut").onclick = () => { zoom /= 1.5; panX /= 1.5; panY /= 1.5; applyZoom(); };
-$("zReset").onclick = () => { zoom = 1; applyZoom(); };
-stage.addEventListener("wheel", e => {
-  e.preventDefault();
-  const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-  zoom = Math.min(16, zoom * f); panX *= f; panY *= f; applyZoom();
-}, { passive: false });
-let _drag = null;
-stage.addEventListener("pointerdown", e => {
-  if (stage.classList.contains("roi")) return roiStart(e);
-  if (zoom <= 1 || e.target.closest("#tools, #focusOvl")) return;
-  _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
-});
-stage.addEventListener("pointermove", e => { if (_drag) { panX = e.clientX - _drag.x; panY = e.clientY - _drag.y; applyZoom(); } });
-stage.addEventListener("pointerup", () => _drag = null);
 function setStageClass(cls, btn, key, on) {
   stage.classList.toggle(cls, on); btn.classList.toggle("active", on); store.set(key, on);
 }
-$("tReticle").onclick = () => setStageClass("reticle", $("tReticle"), "reticle", !stage.classList.contains("reticle"));
-$("tHisto").onclick = () => setStageClass("histo", $("tHisto"), "histo", !stage.classList.contains("histo"));
-setStageClass("reticle", $("tReticle"), "reticle", store.get("reticle", false));
-setStageClass("histo", $("tHisto"), "histo", store.get("histo", true));
-$("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {});
 
-// ------------------------------------------------------------ recorte (ROI)
+// ---- recorte (ROI) ----
 // Se arrastra un rectángulo sobre la imagen y el servidor recorta el stream
 // del driver (CCD_STREAM_FRAME): menos datos por frame y, según la cámara,
 // más fps. Se manda en fracciones del frame visible; el servidor lo pasa a
 // píxeles del sensor.
-let _roi = null;
 function imageRect() {
   // Zona que ocupa la imagen dentro del <img> (object-fit: contain), ya con el zoom.
   const r = view.getBoundingClientRect(), s = Math.min(r.width / view.naturalWidth, r.height / view.naturalHeight);
@@ -129,9 +130,7 @@ function roiDraw(e) {
   b.left = Math.min(_roi.x, e.clientX) - s.left + "px"; b.top = Math.min(_roi.y, e.clientY) - s.top + "px";
   b.width = Math.abs(e.clientX - _roi.x) + "px"; b.height = Math.abs(e.clientY - _roi.y) + "px";
 }
-stage.addEventListener("pointermove", e => { if (_roi) roiDraw(e); });
-stage.addEventListener("pointerup", e => {
-  if (!_roi) return;
+function roiEnd(e) {
   const img = imageRect();
   const x0 = (Math.min(_roi.x, e.clientX) - img.left) / img.width, y0 = (Math.min(_roi.y, e.clientY) - img.top) / img.height;
   const w = Math.abs(e.clientX - _roi.x) / img.width, h = Math.abs(e.clientY - _roi.y) / img.height;
@@ -139,20 +138,16 @@ stage.addEventListener("pointerup", e => {
   if (w < 0.02 || h < 0.02) return;  // un clic sin arrastrar: nada
   zoom = 1; applyZoom();
   api("POST", "/api/camera/roi", { x: x0, y: y0, width: w, height: h }).catch(err => alert("Recorte: " + err.message));
-});
+}
 function setRoiMode(on) { stage.classList.toggle("roi", on); $("tRoi").classList.toggle("active", on); }
-$("tRoi").onclick = () => setRoiMode(!stage.classList.contains("roi"));
-$("tRoiReset").onclick = () => api("POST", "/api/camera/roi", {}).catch(err => alert("Recorte: " + err.message));
 
-// ------------------------------------------------------- filtros de vista
+// ---- filtros de vista ----
 // Niveles (negro/blanco) y gamma con un filtro SVG; brillo/contraste/saturación
 // con filtros CSS. Solo cambian lo que se ve, no la imagen del servidor.
 // Los aplica el navegador (en GPU) al <img>: no se procesa ningún píxel en
 // JavaScript, así que no cuesta CPU aunque lleguen 10 frames por segundo.
 // Niveles: salida = (entrada - negro) / (blanco - negro), una función lineal
 // (slope/intercept) de feComponentTransfer.
-const _VIEW = { vBlack: 0, vWhite: 1, vGamma: 1, vBright: 1, vContrast: 1, vSat: 1 };
-let _bypass = false;
 function applyFilters() {
   const b = +$("vBlack").value, w = Math.max(+$("vWhite").value, b + 0.002);
   const slope = 1 / (w - b);
@@ -165,21 +160,17 @@ function applyFilters() {
   Object.keys(_VIEW).forEach(id => $(id + "V").textContent = Number($(id).value).toFixed(2));
 }
 function saveView() { const v = {}; Object.keys(_VIEW).forEach(id => v[id] = +$(id).value); store.set("view", v); }
-Object.keys(_VIEW).forEach(id => $(id).oninput = () => { applyFilters(); saveView(); });
-$("vReset").onclick = () => { Object.entries(_VIEW).forEach(([id, v]) => $(id).value = v); $("vAutoLive").checked = false; applyFilters(); saveView(); };
-$("vBypass").onclick = () => {
-  _bypass = !_bypass;
-  $("vBypass").classList.toggle("active", _bypass);
-  $("vBypass").title = _bypass ? "Activar filtros" : "Desactivar filtros";
-  applyFilters();
-};
-Object.entries(store.get("view", {})).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
-applyFilters();
+// Auto-estirado: el negro en el percentil 0,5 % y el blanco en el 99,95 %, así
+// unos pocos píxeles saturados (estrellas brillantes, píxeles calientes) no
+// impiden estirar el fondo del cielo.
+function autoStretch() {
+  if (!_hist) return;
+  const b = percentile(_hist, 0.005), w = Math.max(percentile(_hist, 0.9995), b + 0.02);
+  $("vBlack").value = b; $("vWhite").value = w;
+  applyFilters(); saveView();
+}
 
-// --------------------------------------------------------------- histograma
-const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
-const hg = $("histo").getContext("2d");
-let _hist = null;
+// ---- histograma ----
 // El histograma se calcula sobre una copia reducida a 200 px de ancho y cada
 // 700 ms, no en cada frame: ~30 000 píxeles en vez de ~900 000 (1280x720) y
 // sin frenar el vídeo. drawImage lee el frame original, sin los filtros CSS.
@@ -226,14 +217,18 @@ function drawHist() {
   hg.fillStyle = pct > 0 ? "#ff4d4d" : "#9fc6ff";
   hg.fillText(pct > 0 ? "saturado " + (pct < 0.1 ? "<0,1" : pct.toFixed(1)) + " %" : "sin saturar", 4, 12);
 }
+function refreshHist() {
+  const needed = stage.classList.contains("histo") || $("vAutoLive").checked;
+  _hist = needed ? computeHist() : null;
+  if ($("vAutoLive").checked) autoStretch();
+  drawHist();
+}
 
-// --------------------------------------------------------------- enfoque
+// ---- enfoque ----
 // Nitidez del centro de la imagen a resolución completa (256×256 px): media
 // del cuadrado del gradiente (Tenengrad) dividida por el brillo medio, para que
 // un cambio de brillo no parezca un cambio de enfoque. Solo tiene sentido
 // comparado: se enfoca buscando el máximo, que se muestra como referencia.
-const fcv = document.createElement("canvas"), fctx = fcv.getContext("2d", { willReadFrequently: true });
-let _bestFocus = 0;
 function focusMetric() {
   if (!_videoOn || !view.naturalWidth) return null;
   const s = Math.min(256, view.naturalWidth, view.naturalHeight);
@@ -259,27 +254,60 @@ function updateFocus() {
   $("focusBar").style.width = (pct * 100).toFixed(0) + "%";
   $("focusBar").style.background = pct > 0.95 ? "var(--ok)" : pct > 0.8 ? "var(--warn)" : "var(--bad)";
 }
-let _focusTimer = null;
 function setFocus(on) {
   stage.classList.toggle("focus", on); $("tFocus").classList.toggle("active", on);
   clearInterval(_focusTimer); _focusTimer = on ? setInterval(updateFocus, 300) : null;
   _bestFocus = 0;
 }
+
+// =================================================== inicialización (inline)
+// ---- zoom / retícula / pantalla ----
+$("zIn").onclick = () => { zoom = Math.min(16, zoom * 1.5); panX *= 1.5; panY *= 1.5; applyZoom(); };
+$("zOut").onclick = () => { zoom /= 1.5; panX /= 1.5; panY /= 1.5; applyZoom(); };
+$("zReset").onclick = () => { zoom = 1; applyZoom(); };
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  zoom = Math.min(16, zoom * f); panX *= f; panY *= f; applyZoom();
+}, { passive: false });
+// El arrastre sobre la imagen recorta (modo ROI) o desplaza (con zoom).
+stage.addEventListener("pointerdown", e => {
+  if (stage.classList.contains("roi")) return roiStart(e);
+  if (zoom <= 1 || e.target.closest("#tools, #focusOvl")) return;
+  _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener("pointermove", e => {
+  if (_roi) roiDraw(e);
+  else if (_drag) { panX = e.clientX - _drag.x; panY = e.clientY - _drag.y; applyZoom(); }
+});
+stage.addEventListener("pointerup", e => {
+  if (_roi) roiEnd(e);
+  _drag = null;
+});
+$("tReticle").onclick = () => setStageClass("reticle", $("tReticle"), "reticle", !stage.classList.contains("reticle"));
+$("tHisto").onclick = () => setStageClass("histo", $("tHisto"), "histo", !stage.classList.contains("histo"));
+setStageClass("reticle", $("tReticle"), "reticle", store.get("reticle", false));
+setStageClass("histo", $("tHisto"), "histo", store.get("histo", true));
+$("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {});
+
+// ---- recorte (ROI) ----
+$("tRoi").onclick = () => setRoiMode(!stage.classList.contains("roi"));
+$("tRoiReset").onclick = () => api("POST", "/api/camera/roi", {}).catch(err => alert("Recorte: " + err.message));
+
+// ---- filtros de vista ----
+Object.keys(_VIEW).forEach(id => $(id).oninput = () => { applyFilters(); saveView(); });
+$("vReset").onclick = () => { Object.entries(_VIEW).forEach(([id, v]) => $(id).value = v); $("vAutoLive").checked = false; applyFilters(); saveView(); };
+$("vBypass").onclick = () => {
+  _bypass = !_bypass;
+  $("vBypass").classList.toggle("active", _bypass);
+  $("vBypass").title = _bypass ? "Activar filtros" : "Desactivar filtros";
+  applyFilters();
+};
+$("vAuto").onclick = () => { _hist = computeHist(); autoStretch(); drawHist(); };
+Object.entries(store.get("view", {})).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+applyFilters();
+
+// ---- histograma y enfoque ----
+setInterval(refreshHist, 700);
 $("tFocus").onclick = () => setFocus(!stage.classList.contains("focus"));
 $("focusReset").onclick = () => { _bestFocus = 0; };
-// Auto-estirado: el negro en el percentil 0,5 % y el blanco en el 99,95 %, así
-// unos pocos píxeles saturados (estrellas brillantes, píxeles calientes) no
-// impiden estirar el fondo del cielo.
-function autoStretch() {
-  if (!_hist) return;
-  const b = percentile(_hist, 0.005), w = Math.max(percentile(_hist, 0.9995), b + 0.02);
-  $("vBlack").value = b; $("vWhite").value = w;
-  applyFilters(); saveView();
-}
-$("vAuto").onclick = () => { _hist = computeHist(); autoStretch(); drawHist(); };
-setInterval(() => {
-  const needed = stage.classList.contains("histo") || $("vAutoLive").checked;
-  _hist = needed ? computeHist() : null;
-  if ($("vAutoLive").checked) autoStretch();
-  drawHist();
-}, 700);

@@ -1,9 +1,11 @@
 // Ventana de log: líneas del servidor (por SSE), avisos y errores en color.
 import { $ } from "./util.js";
 
+// ======================================================= estado y constantes
 let _unseen = 0, _inError = false;
 const _logPre = $("logPre"), _logBody = $("logBody"), _LOG_TS_RE = /^\d{4}-\d{2}-\d{2} /;
 
+// =============================================================== API pública
 export function appendLog(line) {
   const isNew = _LOG_TS_RE.test(line);
   // Las líneas sin fecha (trazas de una excepción) heredan el color de la anterior.
@@ -21,9 +23,14 @@ export function appendLog(line) {
 export function scrollLog() { if ($("logAuto").checked) _logBody.scrollTop = _logBody.scrollHeight; }
 export function clearLog() { _logPre.textContent = ""; }
 
-$("logBtn").onclick = () => { $("logOverlay").classList.add("open"); _unseen = 0; $("logBadge").textContent = ""; scrollLog(); };
-$("logClose").onclick = () => $("logOverlay").classList.remove("open");
-$("logOverlay").onclick = e => { if (e.target === $("logOverlay")) $("logOverlay").classList.remove("open"); };
+// ======================================================= funciones privadas
+function openLog() { $("logOverlay").classList.add("open"); _unseen = 0; $("logBadge").textContent = ""; scrollLog(); }
+function closeLog() { $("logOverlay").classList.remove("open"); }
+
+// =================================================== inicialización (inline)
+$("logBtn").onclick = openLog;
+$("logClose").onclick = closeLog;
+$("logOverlay").onclick = e => { if (e.target === $("logOverlay")) closeLog(); };
 $("logClear").onclick = () => { clearLog(); fetch("/api/logs/clear", { method: "POST" }).catch(() => {}); };
 $("logFullscreen").onclick = () => window.open("/api/logs/raw", "_blank");
-document.addEventListener("keydown", e => { if (e.key === "Escape") $("logOverlay").classList.remove("open"); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeLog(); });

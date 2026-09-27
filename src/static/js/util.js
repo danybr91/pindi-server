@@ -1,5 +1,9 @@
 // Utilidades comunes: acceso al DOM, formato, almacenamiento local y API.
 
+// ======================================================= estado y constantes
+let _loginShown = false;
+
+// =============================================================== API pública
 export const $ = id => document.getElementById(id);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const fmtBytes = n => n > 1e6 ? (n/1e6).toFixed(1)+" MB" : n > 1e3 ? (n/1e3).toFixed(0)+" kB" : n+" B";
@@ -36,19 +40,6 @@ export async function api(method, url, body) {
   return j && j.data;
 }
 
-let _loginShown = false;
-async function login() {
-  if (_loginShown) return; _loginShown = true;
-  const token = prompt("Token de acceso de Pi-Telescope:");
-  if (token) {
-    const r = await fetch("/api/login", { method: "POST", headers: {"Content-Type": "application/json"},
-                                          body: JSON.stringify({ token }) });
-    if (r.ok) { location.reload(); return; }
-    alert("Token incorrecto");
-  }
-  _loginShown = false;
-}
-
 // Envuelve un manejador: los errores se muestran en ``errEl``.
 export const act = (fn, errEl) => async function(...a) {
   if (errEl) { errEl.textContent = ""; errEl.classList.remove("err"); }
@@ -65,4 +56,17 @@ export function fillSelect(sel, names, active) {
     sel.innerHTML = ""; names.forEach(n => sel.add(new Option(n, n)));
   }
   if (names.includes(active)) sel.value = active;
+}
+
+// ======================================================= funciones privadas
+async function login() {
+  if (_loginShown) return; _loginShown = true;
+  const token = prompt("Token de acceso de Pi-Telescope:");
+  if (token) {
+    const r = await fetch("/api/login", { method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify({ token }) });
+    if (r.ok) { location.reload(); return; }
+    alert("Token incorrecto");
+  }
+  _loginShown = false;
 }

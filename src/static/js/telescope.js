@@ -1,11 +1,50 @@
 // Pestaña Telescopio: cruceta con paro de seguridad, velocidad, tracking y goto.
 import { $, api, act, deb, fillSelect, setBadge } from "./util.js";
 
+// ======================================================= estado y constantes
 let _tel = null;
-
 // Paro de seguridad: mientras el botón está pulsado se repite /move cada 300 ms;
 // si el servidor deja de recibirlo (red caída, pestaña cerrada) para la montura.
 let _telDir = null, _telBeat = null;
+
+const fmtAlt = o => o.alt == null ? "" : o.alt.toFixed(0) + "°";
+
+// =============================================================== API pública
+export function telStopMove(sendStop = true) {
+  if (_telBeat) { clearInterval(_telBeat); _telBeat = null; }
+  if (_telDir && sendStop) api("POST", "/api/telescope/stop").catch(() => {});
+  _telDir = null;
+}
+
+export function activate() { loadSolar(); }
+
+export function update(s) {
+  fillSelect($("telDevice"), s.devices.telescopes, s.devices.active_telescope);
+  const tel = _tel = s.telescope;
+  const pos = tel.position, slewing = !!(pos && pos.slewing);
+  setBadge($("bTel"), !tel.connected ? "off" : slewing ? "busy" : "on",
+           "Telescopio: " + (!tel.connected ? "apagado" : slewing ? "moviendo" : "conectado"));
+  $("telConnect").textContent = tel.connected ? "Desconectar" : "Conectar";
+  $("telConnect").classList.toggle("primary", !tel.connected);
+  $("telTrack").textContent = tel.tracking === "On" ? "ON" : "OFF";
+  $("telTrack").classList.toggle("active", tel.tracking === "On");
+  if (tel.rate && tel.rate[0] && document.activeElement !== $("rate")) $("rate").value = tel.rate[0];
+  const moving = tel.moving || [];
+  // Parar solo tiene sentido si algo se mueve (goto o cruceta): en reposo se
+  // apaga. _telDir cubre el instante antes de que el servidor lo confirme.
+  $("telHalt").disabled = !tel.connected || !(slewing || moving.length || _telDir);
+  document.querySelectorAll(".pad button[data-dir]").forEach(b =>
+    b.classList.toggle("moving", moving.includes(b.dataset.dir)));
+  $("cRa").textContent = pos ? pos.ra : "--";
+  $("cDec").textContent = pos ? pos.dec : "--";
+  $("cAlt").textContent = pos && pos.alt != null ? pos.alt.toFixed(1) + "°" : "--";
+  $("cAz").textContent = pos && pos.az != null ? pos.az.toFixed(1) + "°" : "--";
+  if (!$("telState").classList.contains("err"))
+    $("telState").textContent = !tel.connected ? "" : (slewing ? "Goto en curso… " : "") + (tel.message || "");
+  return !tel.connected ? "" : slewing || moving.length ? "Busy" : "Ok";
+}
+
+// ======================================================= funciones privadas
 function telMove(dir) {
   telStopMove(false);
   _telDir = dir;
@@ -13,32 +52,6 @@ function telMove(dir) {
   const send = () => api("POST", "/api/telescope/move", { dir }).catch(() => {});
   send(); _telBeat = setInterval(send, 300);
 }
-export function telStopMove(sendStop = true) {
-  if (_telBeat) { clearInterval(_telBeat); _telBeat = null; }
-  if (_telDir && sendStop) api("POST", "/api/telescope/stop").catch(() => {});
-  _telDir = null;
-}
-document.querySelectorAll(".pad button[data-dir]").forEach(btn => {
-  btn.addEventListener("pointerdown", e => {
-    e.preventDefault();
-    try { btn.setPointerCapture(e.pointerId); } catch (err) {}  // soltar fuera del botón también para
-    telMove(btn.dataset.dir);
-  });
-  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, () => telStopMove()));
-  btn.addEventListener("contextmenu", e => e.preventDefault());
-});
-window.addEventListener("blur", () => telStopMove());
-document.addEventListener("visibilitychange", () => { if (document.hidden) telStopMove(); });
-
-$("telConnect").onclick = act(async function() {
-  this.disabled = true;
-  try { await api("POST", "/api/telescope/" + (_tel && _tel.connected ? "disconnect" : "connect")); }
-  finally { this.disabled = false; }
-}, $("telState"));
-$("telHalt").onclick = () => { telStopMove(false); api("POST", "/api/telescope/abort").catch(() => {}); };
-$("rate").onchange = () => api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
-$("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_tel && _tel.tracking === "On") }).catch(() => {});
-$("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
 
 // ---- goto: coordenadas sexagesimales o decimales ----
 function parseAngle(text) {
@@ -56,10 +69,10 @@ function fmtSexa(v, hours) {
   if (s === 60) { s = 0; m++; } if (m === 60) { m = 0; d++; }
   return sign + String(d).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
 }
+
 // ---- objetos: sistema solar y catálogo, sin conexión (src/skydata/) ----
 // El servidor da AR/Dec de la fecha, listas para la montura (precesión y, en la
 // Luna, paralaje incluidas). Al elegir un objeto se rellenan los campos.
-const fmtAlt = o => o.alt == null ? "" : o.alt.toFixed(0) + "°";
 function describe(o) {
   const parts = [o.type];
   if (o.mag != null) parts.push("mag " + o.mag);
@@ -92,13 +105,8 @@ async function loadSolar() {
   if ($("tab-telescope").hidden) return;
   try { renderSolar((await api("GET", "/api/sky/solar-system")).results); } catch (e) {}
 }
-export function activate() { loadSolar(); }
-setInterval(loadSolar, 60000);  // los planetas se mueven despacio
-$("gotoSearch").oninput = deb(async () => {
-  const q = $("gotoSearch").value.trim(), box = $("gotoResults");
-  if (!q) { box.innerHTML = ""; return; }
-  let res = [];
-  try { res = (await api("GET", "/api/sky/search?q=" + encodeURIComponent(q))).results; } catch (e) {}
+function renderSearch(res) {
+  const box = $("gotoResults");
   box.innerHTML = "";
   if (!res.length) { box.innerHTML = "<div class='low'>Sin resultados</div>"; return; }
   res.forEach(o => {
@@ -111,6 +119,41 @@ $("gotoSearch").oninput = deb(async () => {
     d.onclick = () => { selectObject(o); box.innerHTML = ""; $("gotoSearch").value = o.name; };
     box.appendChild(d);
   });
+}
+
+// =================================================== inicialización (inline)
+// ---- cruceta ----
+document.querySelectorAll(".pad button[data-dir]").forEach(btn => {
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}  // soltar fuera del botón también para
+    telMove(btn.dataset.dir);
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, () => telStopMove()));
+  btn.addEventListener("contextmenu", e => e.preventDefault());
+});
+window.addEventListener("blur", () => telStopMove());
+document.addEventListener("visibilitychange", () => { if (document.hidden) telStopMove(); });
+
+// ---- conexión, velocidad y tracking ----
+$("telConnect").onclick = act(async function() {
+  this.disabled = true;
+  try { await api("POST", "/api/telescope/" + (_tel && _tel.connected ? "disconnect" : "connect")); }
+  finally { this.disabled = false; }
+}, $("telState"));
+$("telHalt").onclick = () => { telStopMove(false); api("POST", "/api/telescope/abort").catch(() => {}); };
+$("rate").onchange = () => api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
+$("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_tel && _tel.tracking === "On") }).catch(() => {});
+$("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
+
+// ---- goto ----
+setInterval(loadSolar, 60000);  // los planetas se mueven despacio
+$("gotoSearch").oninput = deb(async () => {
+  const q = $("gotoSearch").value.trim();
+  if (!q) { $("gotoResults").innerHTML = ""; return; }
+  let res = [];
+  try { res = (await api("GET", "/api/sky/search?q=" + encodeURIComponent(q))).results; } catch (e) {}
+  renderSearch(res);
 }, 250);
 $("gotoBtn").onclick = act(async () => {
   const ra = parseAngle($("gotoRa").value), dec = parseAngle($("gotoDec").value);
@@ -118,30 +161,3 @@ $("gotoBtn").onclick = act(async () => {
   await api("POST", "/api/telescope/goto", { ra, dec });
   $("gotoMsg").textContent = "Goto enviado";
 }, $("gotoMsg"));
-
-// ------------------------------------------------------------------ estado
-export function update(s) {
-  fillSelect($("telDevice"), s.devices.telescopes, s.devices.active_telescope);
-  const tel = _tel = s.telescope;
-  const pos = tel.position, slewing = !!(pos && pos.slewing);
-  setBadge($("bTel"), !tel.connected ? "off" : slewing ? "busy" : "on",
-           "Telescopio: " + (!tel.connected ? "apagado" : slewing ? "moviendo" : "conectado"));
-  $("telConnect").textContent = tel.connected ? "Desconectar" : "Conectar";
-  $("telConnect").classList.toggle("primary", !tel.connected);
-  $("telTrack").textContent = tel.tracking === "On" ? "ON" : "OFF";
-  $("telTrack").classList.toggle("active", tel.tracking === "On");
-  if (tel.rate && tel.rate[0] && document.activeElement !== $("rate")) $("rate").value = tel.rate[0];
-  const moving = tel.moving || [];
-  // Parar solo tiene sentido si algo se mueve (goto o cruceta): en reposo se
-  // apaga. _telDir cubre el instante antes de que el servidor lo confirme.
-  $("telHalt").disabled = !tel.connected || !(slewing || moving.length || _telDir);
-  document.querySelectorAll(".pad button[data-dir]").forEach(b =>
-    b.classList.toggle("moving", moving.includes(b.dataset.dir)));
-  $("cRa").textContent = pos ? pos.ra : "--";
-  $("cDec").textContent = pos ? pos.dec : "--";
-  $("cAlt").textContent = pos && pos.alt != null ? pos.alt.toFixed(1) + "°" : "--";
-  $("cAz").textContent = pos && pos.az != null ? pos.az.toFixed(1) + "°" : "--";
-  if (!$("telState").classList.contains("err"))
-    $("telState").textContent = !tel.connected ? "" : (slewing ? "Goto en curso… " : "") + (tel.message || "");
-  return !tel.connected ? "" : slewing || moving.length ? "Busy" : "Ok";
-}

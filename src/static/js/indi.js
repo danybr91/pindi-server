@@ -3,6 +3,7 @@
 // estado en color. En la cámara activa, botones para los perfiles.
 import { $, api, fmtBytes, store } from "./util.js";
 
+// ======================================================= estado y constantes
 // Los campos de entrada quedan vacíos (el valor actual está al lado): lo que
 // se deje vacío se envía con su valor actual, así el refresco no pisa lo escrito.
 let _dynData = {}, _dynSig = "", _presets = null;
@@ -14,10 +15,7 @@ const PRESET_MODES = [["stream", "vídeo"], ["snapshot", "captura"]];
 const _groupOpen = store.get("indiGroups", {});
 const STATE_RANK = { Alert: 3, Busy: 2, Ok: 1, Idle: 0 };
 
-const isVisible = () => !$("tab-indi").hidden;
-const dynIsCamera = () => $("dynDevice").value && $("dynDevice").value === $("camDevice").value;
-const filterText = () => $("dynFilter").value.trim().toLowerCase();
-
+// =============================================================== API pública
 export async function loadDyn() {
   if (!isVisible()) return;
   try {
@@ -33,11 +31,11 @@ export async function loadDyn() {
     renderDyn();
   } catch (e) { console.warn(e); }
 }
-$("dynDevice").onchange = () => { _dynSig = ""; loadDyn(); };
-$("dynFilter").oninput = () => { _dynSig = ""; renderDyn(); };
-$("dynExpand").onclick = () => $("dynBody").querySelectorAll("details").forEach(d => d.open = true);
-$("dynCollapse").onclick = () => $("dynBody").querySelectorAll("details").forEach(d => d.open = false);
-setInterval(loadDyn, 2000);
+
+// ======================================================= funciones privadas
+const isVisible = () => !$("tab-indi").hidden;
+const dynIsCamera = () => $("dynDevice").value && $("dynDevice").value === $("camDevice").value;
+const filterText = () => $("dynFilter").value.trim().toLowerCase();
 
 function sendDyn(prop, values) {
   const device = $("dynDevice").value;
@@ -205,3 +203,10 @@ function updateDynProp(p) {
     }
   });
 }
+
+// =================================================== inicialización (inline)
+$("dynDevice").onchange = () => { _dynSig = ""; loadDyn(); };
+$("dynFilter").oninput = () => { _dynSig = ""; renderDyn(); };
+$("dynExpand").onclick = () => $("dynBody").querySelectorAll("details").forEach(d => d.open = true);
+$("dynCollapse").onclick = () => $("dynBody").querySelectorAll("details").forEach(d => d.open = false);
+setInterval(loadDyn, 2000);
