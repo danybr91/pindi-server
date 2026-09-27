@@ -116,7 +116,8 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   atrás; `abort_snapshot()` cancela. `snapshot()` es la versión síncrona.
 - Ajustes guardados por dispositivo (`persist`, clave `camera:<device>`):
   exposiciones, gain, offset, binning; se re-aplican al conectar.
-- Watchdog: si el stream no entrega frames en 5s, lo reinicia automáticamente (máx 5 veces).
+- Watchdog: si el stream no entrega frames en 5s (5s + exposición para el primero
+  tras arrancar), lo reinicia automáticamente (máx 5 veces).
 - `_enable_blobs()`: registra BLOBs por el par exacto (device, name), no con comodines.
   Solo envía (no bloquea): se llama también desde el listener al pasar a conectado.
 - Los listeners corren en el hilo de red INDI: nunca bloquear ni esperar propiedades en ellos.

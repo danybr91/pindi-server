@@ -727,10 +727,13 @@ class CameraController:
             # Si el último frame es anterior al arranque del stream (p. ej. tras
             # una instantánea), se cuenta desde el arranque: si no, se
             # reiniciaría en bucle sin dar tiempo al driver a enviar el primero.
+            # Hay drivers que a veces no envían nada en el primer arranque
+            # tras una exposición o una reconexión, y un parar/arrancar lo
+            # arregla: por eso el margen es el de un frame más el de un atasco.
             if self.last_frame_time > self._stream_since:
                 stale = now - self.last_frame_time > STREAM_STALL_TIMEOUT
             else:
-                stale = now - self._stream_since > 8.0
+                stale = now - self._stream_since > STREAM_STALL_TIMEOUT + self.stream_exposure
             if stale:
                 if self._watchdog_restarts >= _WATCHDOG_MAX_RESTARTS:
                     if self._watchdog_restarts == _WATCHDOG_MAX_RESTARTS:
@@ -739,14 +742,14 @@ class CameraController:
                             _WATCHDOG_MAX_RESTARTS)
                         self._watchdog_restarts += 1
                     continue
-                logger.warning(
-                    "Stream sin frames; reiniciando (%d/%d) (streaming=%s, último frame %.1fs)",
-                    self._watchdog_restarts + 1, _WATCHDOG_MAX_RESTARTS,
-                    self.streaming, now - self.last_frame_time if self.last_frame_time else None)
                 # Si hay otra operación en marcha (una captura, un clic en
                 # "Conectar"...) el watchdog no interviene: lo intenta después.
                 if not self._op_lock.acquire(blocking=False):
                     continue
+                logger.warning(
+                    "Stream sin frames; reiniciando (%d/%d) (último frame %s)",
+                    self._watchdog_restarts + 1, _WATCHDOG_MAX_RESTARTS,
+                    "hace %.1fs" % (now - self.last_frame_time) if self.last_frame_time else "ninguno")
                 self._watchdog_restarts += 1
                 try:
                     self.restart_stream()
