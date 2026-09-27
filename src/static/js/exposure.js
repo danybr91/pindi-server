@@ -9,16 +9,17 @@ import { $, api, store } from "./util.js";
 const PEAK_PERCENTILE = 0.999;
 // Por encima de esto se considera quemado: el JPEG rara vez llega al 255 exacto.
 const SATURATED_LEVEL = 98;
-// Tras cambiar la exposición, el driver tarda en aplicarla y aún llegan frames
-// con la anterior: no se vuelve a corregir hasta pasado este tiempo.
+// Tras cambiar la exposición el servidor reinicia el vídeo (~1 s) y aún
+// llegan frames con la anterior: no se vuelve a corregir hasta pasado este
+// tiempo más dos frames con la nueva exposición.
 const SETTLE_MS = 2500;
 // Corrección máxima por paso (× o ÷): converge en pocos pasos sin oscilar.
 const MAX_STEP = 2;
 // Cambios menores que esto no se envían (evita retocar por ruido).
 const MIN_CHANGE = 0.03;
 // Si tras tantas correcciones seguidas el nivel no se mueve, la imagen no
-// depende de la exposición (autoexposición de la cámara, o un driver que
-// normaliza el brillo del vídeo): se desactiva en vez de llevarla al extremo.
+// depende de la exposición (autoexposición de la cámara, o un driver que no
+// la aplica): se desactiva en vez de llevarla al extremo.
 const MAX_BLIND_STEPS = 3;
 
 let _band = store.get("expBand", [70, 85]);
@@ -74,7 +75,7 @@ function adjust(level) {
   if (_recording) return state + " · auto en pausa (grabando)";
   const [lo, hi] = _band;
   if (level >= lo && level <= hi && level < SATURATED_LEVEL) return state;
-  if (performance.now() - _lastChange < SETTLE_MS) return state + " · ajustando…";
+  if (performance.now() - _lastChange < SETTLE_MS + 2000 * prop.value) return state + " · ajustando…";
   // La respuesta no es lineal (gamma del JPEG), pero la proporción apunta en
   // la dirección correcta y se repite hasta entrar en la franja. Quemado no
   // dice cuánto sobra: se divide a la mitad.
