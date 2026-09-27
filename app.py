@@ -115,6 +115,13 @@ def _auto_detect_devices():
             logger.warning("No se encontró ninguna cámara en INDI")
     else:
         logger.info("Cámara configurada encontrada: %s", cam.device)
+    # Si la app se reinicia con la cámara ya conectada en INDI, se retoma
+    # como al conectarla: BLOBs, perfil y video, y reconexión automática.
+    if cam.connected:
+        try:
+            cam.connect()
+        except camera.CameraError as exc:
+            logger.warning("No se pudo retomar la cámara conectada: %s", exc)
     if tel.device not in indi.list_devices():
         detected = tel.detect_device()
         if detected:
