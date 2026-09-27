@@ -15,6 +15,7 @@ import csv
 import gzip
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -73,9 +74,9 @@ def fetch(url, timeout=120):
 
 def sexa(text, hours):
     """'05:35:17.3' → horas (o grados con signo)."""
-    sign = -1 if text.strip().startswith("-") else 1
-    parts = [float(p) for p in text.strip().lstrip("+-").split(":")]
-    return sign * (parts[0] + parts[1] / 60 + parts[2] / 3600)
+    d, m, s = (float(p) for p in text.split(":"))
+    # copysign y no el signo de d: "-00:30:00" da d = -0.0, que es negativo.
+    return math.copysign(abs(d) + m / 60 + s / 3600, d)
 
 
 def _mag(row):
