@@ -52,9 +52,6 @@ _FMT = "%(asctime)s | %(levelname)-7s | %(name)-10s | %(message)s"
 Componentes: fecha-hora | nivel (7 chars) | nombre módulo (10 chars) | mensaje.
 """
 
-_configured = False
-"""bool: Flag global para evitar configurar el logger más de una vez."""
-
 
 class _MemoryHandler(logging.Handler):
     """Handler de logging que almacena líneas en memoria (deque con límite de bytes).
@@ -197,11 +194,9 @@ class _MemoryHandler(logging.Handler):
             self._size = 0
 
 
-_memory_handler = _MemoryHandler()
-"""_MemoryHandler: Instancia global del handler de memoria.
-
-Se configura una vez en ``setup()`` y se usa para todos los módulos.
-"""
+_memory_handler = None
+"""_MemoryHandler or None: Buffer del panel web. Lo crea ``setup()``; None
+mientras el logging no está configurado."""
 
 
 def setup(level=logging.INFO):
@@ -234,10 +229,10 @@ def setup(level=logging.INFO):
     >>> # Para depuración verbose:
     >>> setup(level=logging.DEBUG)
     """
-    global _configured
-    if _configured:
+    global _memory_handler
+    if _memory_handler is not None:
         return
-    _configured = True
+    _memory_handler = _MemoryHandler()
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
     except OSError:
@@ -326,12 +321,12 @@ def read_tail(lines=500):
     >>> read_tail(1)  # solo la última línea
     '...'
     """
-    return _memory_handler.get_lines(lines)
+    return _memory_handler.get_lines(lines) if _memory_handler is not None else ""
 
 
 def lines_since(seq, n=500):
     """Líneas del buffer posteriores a ``seq`` (ver ``_MemoryHandler.lines_since``)."""
-    return _memory_handler.lines_since(seq, n)
+    return _memory_handler.lines_since(seq, n) if _memory_handler is not None else (seq, [])
 
 
 def clear_buffer():
@@ -345,4 +340,5 @@ def clear_buffer():
     --------
     >>> clear_buffer()  # el panel web mostrará logs vacíos
     """
-    _memory_handler.clear()
+    if _memory_handler is not None:
+        _memory_handler.clear()
