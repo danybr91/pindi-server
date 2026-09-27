@@ -54,19 +54,6 @@
     <div id="drvMsg" class="ovl"></div>
     <canvas id="histo" width="256" height="80" title="Histograma (luminancia, escala log) y píxeles saturados"></canvas>
     <div id="meters">
-      <div id="expOvl" class="ovl" title="Nivel de las zonas más brillantes (percentil 99,9): mantenlo dentro de la franja verde">
-        Exposición <b id="expVal">–</b> <span id="expState"></span>
-        <label class="exp-auto" title="Ajusta la exposición de stream para volver a la franja (nunca mientras se graba)">
-          <input type="checkbox" id="expAuto"> auto</label>
-        <div class="exp-track"><div id="expBandBar"></div><div id="expMark"></div></div>
-        <div class="exp-cfg">objetivo <input type="number" id="expLo" min="1" max="93"> –
-          <input type="number" id="expHi" min="3" max="95"> %</div>
-      </div>
-      <div id="stackOvl" class="ovl" title="Promedio de los últimos frames, estirado: saca objetos débiles. Solo en pantalla, no cambia lo grabado">
-        Apilado <b id="stackCount">0</b> frames
-        <button id="stackReset" title="Empezar de nuevo">&#8634;</button>
-        <button id="stackDepth" title="Profundidad: frames que pesan en la media (más = menos ruido, pero tarda más en reaccionar)">30</button>
-      </div>
       <div id="focusOvl" class="ovl" title="Enfoque: haz clic en la imagen para elegir dónde medir (borde, mancha, estrella)">
         Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b> <span id="focusState"></span>
         <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
@@ -82,9 +69,6 @@
       <button id="zIn" title="Acercar">+</button>
       <button id="tReticle" title="Retícula">&#8982;</button>
       <button id="tHisto" class="active" title="Histograma">&#9636;</button>
-      <button id="tStretch" title="Auto-estirado: ajusta negro y blanco para ver lo débil (solo en pantalla)">&#9680;</button>
-      <button id="tStack" title="Apilado en vivo: promedia frames para ver objetos débiles (solo en pantalla)">&#10022;</button>
-      <button id="tExp" title="Exposímetro: nivel de brillo y exposición automática">&#9728;</button>
       <button id="tFocus" title="Ayuda de enfoque">&#9678;</button>
       <button id="tRoi" hidden title="Recortar: arrastra un rectángulo sobre la imagen (más fps en planetas)">&#11034;</button>
       <button id="tRoiReset" hidden title="Quitar el recorte: sensor completo">&#10005;&#11034;</button>
@@ -111,6 +95,29 @@
           </div>
           <div id="camProps"></div>
           <div class="msg err" id="camErr"></div>
+        </div>
+      </details>
+
+      <details class="group" data-key="cam-image" open>
+        <summary>Imagen</summary>
+        <div class="group-body">
+          <div class="row" title="Nivel de las zonas más brillantes (percentil 99,9): mantenlo dentro de la franja verde">
+            <label>Exposímetro</label>
+            <div class="exp-track"><div id="expBandBar"></div><div id="expMark"></div></div>
+            <span class="val" id="expVal">–</span></div>
+          <div class="msg" id="expState"></div>
+          <div class="row"><label>Franja objetivo</label>
+            <input type="number" id="expLo" min="1" max="93"> –
+            <input type="number" id="expHi" min="3" max="95"> %
+            <label class="inline" title="Ajusta la exposición de stream para volver a la franja (nunca mientras se graba)">
+              <input type="checkbox" id="expAuto"> automática</label></div>
+          <div class="row"><label>Vista</label>
+            <button id="tStretch" title="Ajusta negro y blanco para ver lo débil. Solo en pantalla: no cambia lo grabado">&#9680; Auto-estirado</button>
+            <button id="tStack" title="Promedia los últimos frames para ver objetos débiles. Solo en pantalla: no cambia lo grabado">&#10022; Apilar</button></div>
+          <div class="row" id="stackRow" hidden><label>Apilado</label>
+            <span class="grow"><b id="stackCount">0</b> frames</span>
+            <button id="stackDepth" title="Profundidad: frames que pesan en la media (más = menos ruido, pero tarda más en reaccionar)">30</button>
+            <button id="stackReset" title="Empezar de nuevo">&#8634;</button></div>
         </div>
       </details>
 

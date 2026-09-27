@@ -196,17 +196,13 @@ function drawHist() {
   hg.fillStyle = pct > 0 ? "#ff4d4d" : "#9fc6ff";
   hg.fillText(pct > 0 ? "saturado " + (pct < 0.1 ? "<0,1" : pct.toFixed(1)) + " %" : "sin saturar", 4, 12);
 }
+// El exposímetro mide siempre que hay vídeo: es la misma cuenta que el
+// histograma, cada 700 ms sobre una copia reducida.
 function refreshHist() {
-  const metering = stage.classList.contains("exposure");
-  const needed = metering || _stretch || stage.classList.contains("histo");
-  _hist = needed ? computeHist() : null;
+  _hist = computeHist();
   if (_stretch) autoStretch();
-  if (metering) exposure.update(_hist);
+  exposure.update(_hist);
   drawHist();
-}
-function setExposureMeter(on) {
-  stage.classList.toggle("exposure", on); $("tExp").classList.toggle("active", on);
-  if (!on) exposure.setAuto(false);  // oculto no debe seguir cambiando la exposición
 }
 
 // =================================================== inicialización (inline)
@@ -255,4 +251,3 @@ applyFilters();
 
 // ---- histograma y exposímetro ----
 setInterval(refreshHist, 700);
-$("tExp").onclick = () => setExposureMeter(!stage.classList.contains("exposure"));

@@ -15,15 +15,16 @@ montura que tenga driver INDI.
 ## Qué hace
 
 - **Vídeo en vivo** de la cámara, con zoom, retícula, histograma con aviso de
-  saturación y auto-estirado (◐).
-- **Apilado en vivo** (✦) para cielo profundo: promedia los últimos frames y
-  saca nebulosas y galaxias que en un frame suelto no se ven, incluso con una
-  cámara modesta. Solo en pantalla: no cambia lo que se graba.
+  saturación y recorte del sensor (⬚).
 - **Ayuda de enfoque** (◎): lupa con los píxeles reales del sensor en el punto
   que elijas, y la nitidez de ese punto con su evolución en una gráfica.
-- **Exposímetro** (☀) para Sol, Luna y planetas: indica si el brillo está
-  dentro de una franja objetivo y, si se activa, corrige la exposición sola
-  (nunca durante una grabación) para que no cambie al pasar nubes.
+- **Exposímetro** para Sol, Luna y planetas: indica si el brillo está dentro
+  de una franja objetivo y, si se activa, corrige la exposición sola (nunca
+  durante una grabación) para que no cambie al pasar nubes.
+- **Apilado en vivo** para cielo profundo: promedia los últimos frames y saca
+  nebulosas y galaxias que en un frame suelto no se ven, incluso con una
+  cámara modesta. Junto con el auto-estirado, es solo en pantalla: no cambia
+  lo que se graba.
 - **Instantáneas FITS** con cuenta atrás, y **grabación de vídeo** en AVI
   (reproducible en VLC y aceptado por AutoStakkert!, PIPP o RegiStax).
 - **Montura**: cruceta con paro de seguridad, velocidad, seguimiento y **goto**
@@ -126,8 +127,8 @@ reconecta sola si se reinicia.
    limbo de un planeta, una estrella), míralo en la lupa a tamaño real y mueve
    el enfocador despacio hasta el máximo de la gráfica; cuando empiece a bajar,
    vuelve atrás. La imagen reducida engaña: parece nítida aunque no lo esté.
-4. **Ajusta la exposición** con el exposímetro (☀) hasta que el nivel quede en
-   la franja verde.
+4. **Ajusta la exposición** hasta que el exposímetro (pestaña Cámara, grupo
+   Imagen) quede en la franja verde, o marca *automática*.
 5. **Graba** (con duración fija si quieres) o haz una **instantánea**. Los
    archivos se descargan desde la misma pestaña, uno a uno o en un ZIP.
 

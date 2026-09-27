@@ -36,9 +36,9 @@ export function setState(cam, recording) {
   _recording = !!(recording && recording.recording);
 }
 
-// Se llama con cada histograma nuevo mientras el exposímetro está visible.
+// Se llama con cada histograma nuevo (null sin vídeo).
 export function update(hist) {
-  if (!hist) { render(null, "sin imagen"); return; }
+  if (!hist) { render(null, ""); return; }
   const level = percentile(hist.peak, hist.total, PEAK_PERCENTILE) * 100 / 255;
   render(level, _auto ? adjust(level) : describe(level) + _note);
 }

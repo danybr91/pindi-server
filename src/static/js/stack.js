@@ -29,6 +29,7 @@ export function isOn() { return _on; }
 export function setOn(on) {
   _on = on;
   $("stage").classList.toggle("stacking", on); $("tStack").classList.toggle("active", on);
+  if ($("stackRow")) $("stackRow").hidden = !on;  // solo en la pestaña Cámara
   reset();
 }
 
