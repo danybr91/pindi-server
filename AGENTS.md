@@ -118,6 +118,19 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 - `_enable_blobs()`: registra BLOBs por el par exacto (device, name), no con comodines.
   Solo envía (no bloquea): se llama también desde el listener al pasar a conectado.
 - Los listeners corren en el hilo de red INDI: nunca bloquear ni esperar propiedades en ellos.
+- Reconexión automática: si `CONNECTION` pasa a Off sin que se llamara a `disconnect()`
+  (driver caído y relanzado por indiserver), el watchdog reconecta cada 10 s.
+
+### Webcams `indi_v4l2_ccd` (probado en la Raspberry Pi con INDI 1.9.9)
+- En YUYV el driver descarta todos los frames del stream ("Invalid source buffer
+  size"); en Motion-JPEG va a ~9 fps a 1280x720 → `V4L2_STREAM_FORMAT=JPEG`.
+- En Motion-JPEG una exposición individual cuelga el driver; en YUYV funciona →
+  `snapshot()` cambia a `V4L2_SNAPSHOT_FORMAT=YUYV` y el stream vuelve a JPEG.
+- Al cambiar de formato el driver resetea la resolución: se re-selecciona la anterior.
+- Tras una exposición el driver deja la webcam en exposición manual (~2 fps):
+  `snapshot()` guarda y restaura "Auto Exposure" y "Exposure Time".
+- Cualquier cliente INDI nuevo (KStars, `getProperties`) que se conecte mientras
+  emite video tira el driver: de ahí la reconexión automática.
 
 ### TelescopeController (telescope.py)
 - Paro de seguridad: `move()` hay que repetirlo (<`TELESCOPE_MOTION_TIMEOUT`); un hilo
@@ -150,6 +163,8 @@ Todas las variables se sobrescriben por entorno con prefijo `PISERVER_`:
 | `PISERVER_API_TOKEN` | vacío | Token de acceso (vacío = API abierta) |
 | `PISERVER_DATA_DIR` | `data` | Ajustes persistentes |
 | `PISERVER_TELESCOPE_MOTION_TIMEOUT` | `1.0` | Paro de seguridad del movimiento manual (s) |
+| `PISERVER_V4L2_STREAM_FORMAT` | `JPEG` | Formato de captura V4L2 para el video (vacío = no tocar) |
+| `PISERVER_V4L2_SNAPSHOT_FORMAT` | `YUYV` | Formato de captura V4L2 para instantáneas (vacío = no tocar) |
 
 ## Docker
 

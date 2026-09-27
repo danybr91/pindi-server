@@ -111,6 +111,8 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 | `PISERVER_API_TOKEN` | vacío | si se define, la API/video/descargas piden este token |
 | `PISERVER_DATA_DIR` | `data` | ajustes guardados (`settings.json`) |
 | `PISERVER_TELESCOPE_MOTION_TIMEOUT` | `1.0` | s sin latido tras los que se para un movimiento manual |
+| `PISERVER_V4L2_STREAM_FORMAT` | `JPEG` | formato de captura de webcams `indi_v4l2_ccd` para el video |
+| `PISERVER_V4L2_SNAPSHOT_FORMAT` | `YUYV` | formato de captura de webcams `indi_v4l2_ccd` para instantáneas |
 | `PISERVER_CAMERA_DEVICE` | `CCD Simulator` | cámara por defecto (la elegida en la web se recuerda) |
 | `PISERVER_TELESCOPE_DEVICE` | `Telescope Simulator` | montura por defecto (la elegida en la web se recuerda) |
 | `PISERVER_STREAM_EXPOSURE` | `0.1` | exposición por frame del streaming (s) |
@@ -137,6 +139,13 @@ se re-aplican al conectar.
   rápidos de 1 ms a 300 s), gain, offset, binning, tipo de frame, temperatura.
 - **Exposición de captura**: en INDI escribir `CCD_EXPOSURE` *inicia* una
   exposición, así que el ajuste se guarda en la app y solo se envía al capturar.
+
+### Webcams (`indi_v4l2_ccd`)
+Con INDI 1.9.9 el driver tiene varios fallos que la app sortea sola: el video
+va en Motion-JPEG (en YUYV no llega ningún frame), las instantáneas en YUYV (en
+Motion-JPEG el driver se cuelga), se restauran la resolución y la exposición
+automática que el driver cambia, y si el driver se cae (p. ej. al conectarse
+otro cliente INDI mientras emite video) la cámara se reconecta sola.
 
 ### Vídeo
 - Superpuesto: fps reales, resolución, antigüedad del frame, temperatura del
