@@ -30,4 +30,5 @@ services:
     volumes:
       - ./recordings:/app/recordings
       - ./logs:/app/logs
+      - ./data:/app/data
     restart: unless-stopped

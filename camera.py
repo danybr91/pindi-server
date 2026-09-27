@@ -44,6 +44,11 @@ Conectar, desconectar, arrancar/parar/reiniciar el stream, capturar y
 cambiar de dispositivo se serializan con un lock: el watchdog no puede
 reiniciar el stream en mitad de una captura ni dos peticiones pisarse.
 
+**Ajustes persistentes:**
+
+La exposición de captura, la del stream, gain, offset y binning se guardan
+por dispositivo en ``persist`` y se re-aplican al conectar.
+
 **Watchdog de streaming:**
 
 Un hilo monitoriza si el stream entrega frames. Si no llega ningún frame
@@ -100,6 +105,7 @@ import threading
 import time
 
 import config
+import persist
 from indi import STATE_ALERT, STATE_BUSY
 from log import get_logger
 
@@ -183,6 +189,9 @@ _WATCHDOG_MAX_RESTARTS = 5
 _OP_TIMEOUT = 15.0
 """float: Segundos que una operación espera a que termine otra antes de
 fallar con "Cámara ocupada"."""
+
+_SAVED_NUMBERS = ("gain", "offset", "binning")
+"""tuple: Ajustes INDI que se guardan y se re-aplican al conectar."""
 
 NUMERIC_SETTINGS = {
     "gain": (CCD_GAIN, "CCD_GAIN_VALUE"),
@@ -335,9 +344,8 @@ class CameraController:
 
     def __init__(self, indi, device=None):
         self.indi = indi
-        self.device = device or config.CAMERA_DEVICE
-        self.snapshot_exposure = config.SNAPSHOT_EXPOSURE
-        self.stream_exposure = config.STREAM_EXPOSURE
+        self.device = device or persist.get("camera_device") or config.CAMERA_DEVICE
+        self._load_saved()
         self._op_lock = threading.RLock()
         self.capture = {"state": "idle"}
         self._capture_cancel = False
@@ -358,6 +366,34 @@ class CameraController:
         self._watchdog_thread = None
         self._stream_since = 0.0
         indi.add_property_listener(self._on_property)
+
+    def _saved(self):
+        """Ajustes guardados del dispositivo actual."""
+        return persist.get("camera:" + self.device, {})
+
+    def _save(self, **values):
+        """Guarda ajustes del dispositivo actual."""
+        persist.update(**{"camera:" + self.device: {**self._saved(), **values}})
+
+    def _load_saved(self):
+        """Carga las exposiciones guardadas del dispositivo actual."""
+        saved = self._saved()
+        self.snapshot_exposure = saved.get("exposure", config.SNAPSHOT_EXPOSURE)
+        self.stream_exposure = saved.get("stream_exposure", config.STREAM_EXPOSURE)
+
+    def _apply_saved(self):
+        """Re-aplica gain/offset/binning guardados (si el driver los expone)."""
+        saved = self._saved()
+        for name in _SAVED_NUMBERS:
+            if name not in saved:
+                continue
+            prop_name = {"gain": CCD_GAIN, "offset": CCD_OFFSET, "binning": CCD_BINNING}[name]
+            if self.indi.wait_property(self.device, prop_name, timeout=3.0) is None:
+                continue
+            try:
+                self.set_property_value(name, saved[name])
+            except Exception as exc:
+                logger.warning("No se pudo re-aplicar %s=%s: %s", name, saved[name], exc)
 
     def detect_device(self):
         """Busca automáticamente un dispositivo cámara en INDI.
@@ -411,6 +447,8 @@ class CameraController:
         if self.connected:
             self.disconnect()
         self.device = device
+        self._load_saved()
+        persist.update(camera_device=device)
         self.connected = False
         self.streaming = False
         self.last_frame_time = 0
@@ -555,6 +593,7 @@ class CameraController:
         self.last_error = ""
         self._raise_fps_limit()
         self._enable_blobs()
+        self._apply_saved()
         self._start_watchdog()
         logger.info("Cámara conectada: %s", self.device)
         try:
@@ -882,6 +921,7 @@ class CameraController:
             raise ValueError("La exposición no puede ser negativa")
         logger.info("Cámara: exposición de captura → %ss", value)
         self.snapshot_exposure = value
+        self._save(exposure=value)
 
     def set_stream_exposure(self, value):
         """Establece la exposición por frame del streaming.
@@ -908,6 +948,7 @@ class CameraController:
         logger.info("Cámara: exposición streaming → %ss", value)
         self._set_number(STREAM_EXPOSURE_PROP, STREAM_EXPOSURE_ELEM, value)
         self.stream_exposure = float(value)
+        self._save(stream_exposure=self.stream_exposure)
 
     def set_gain(self, value):
         """Establece la ganancia del sensor.
@@ -931,6 +972,7 @@ class CameraController:
         """
         logger.info("Cámara: gain → %s", value)
         self._set_number(CCD_GAIN, "CCD_GAIN_VALUE", value)
+        self._save(gain=float(value))
 
     def set_offset(self, value):
         """Establece el offset del sensor.
@@ -954,6 +996,7 @@ class CameraController:
         """
         logger.info("Cámara: offset → %s", value)
         self._set_number(CCD_OFFSET, "CCD_OFFSET_VALUE", value)
+        self._save(offset=float(value))
 
     def set_temperature(self, value):
         """Establece la temperatura objetivo del sensor (si tiene refrigeración).
@@ -1032,6 +1075,7 @@ class CameraController:
             raise CameraError("La cámara no expone CCD_BINNING")
         names = list(prop.elements)
         self.indi.set_number(self.device, CCD_BINNING, {n: value for n in names})
+        self._save(binning=float(value))
 
     def set_frame_type(self, name):
         """Establece el tipo de frame (LIGHT, DARK, FLAT, BIAS).

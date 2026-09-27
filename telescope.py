@@ -84,6 +84,7 @@ import threading
 import time
 
 import config
+import persist
 from log import get_logger
 
 logger = get_logger("telescope")
@@ -392,7 +393,7 @@ class TelescopeController:
 
     def __init__(self, indi, device=None):
         self.indi = indi
-        self.device = device or config.TELESCOPE_DEVICE
+        self.device = device or persist.get("telescope_device") or config.TELESCOPE_DEVICE
         self.connected = False
         self.last_error = ""
         self._motion = {}
@@ -450,6 +451,7 @@ class TelescopeController:
         if self.connected:
             self.disconnect()
         self.device = device
+        persist.update(telescope_device=device)
         self.connected = False
         logger.info("Telescopio cambiado a: %s", device)
 
@@ -503,6 +505,12 @@ class TelescopeController:
         self.connected = True
         self.last_error = ""
         logger.info("Telescopio conectado: %s", self.device)
+        rate = persist.get("telescope_rate")
+        if rate:
+            try:
+                self.set_rate(rate)
+            except TelescopeError as exc:
+                logger.warning("No se pudo re-aplicar la velocidad %s: %s", rate, exc)
 
     def disconnect(self):
         """Desconecta la montura del servidor INDI.
@@ -706,7 +714,9 @@ class TelescopeController:
         if match is None:
             raise TelescopeError("El telescopio no expone tasas de slew")
         self.indi.set_switch(self.device, SLEW_RATE, match)
-        return _friendly_rate(match) or match
+        friendly = _friendly_rate(match) or match
+        persist.update(telescope_rate=friendly)
+        return friendly
 
     def current_rate(self):
         """Devuelve la tasa de slew actual.

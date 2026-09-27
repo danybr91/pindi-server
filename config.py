@@ -84,6 +84,10 @@ PORT = int(_env("PISERVER_PORT", default="8080"))
 Se puede cambiar con: ``PISERVER_PORT=9090 python3 app.py``
 """
 
+DATA_DIR = _env("PISERVER_DATA_DIR", default="data")
+"""str: Directorio de datos persistentes (``settings.json`` con los
+ajustes elegidos por el usuario: dispositivos, exposiciones, gain...)."""
+
 # --------------------------------------------------------------- servidor INDI
 
 INDI_HOST = _env("INDI_HOST", "PISERVER_INDI_HOST", default="127.0.0.1")
