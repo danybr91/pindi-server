@@ -186,6 +186,37 @@ def _rate_rank(elem):
     return None
 
 
+_NUMERIC_RATE_POS = {"GUIDE": 0.15, "CENTERING": 0.5, "FIND": 0.75, "MAX": 1.0}
+"""dict: Posición relativa (0..1) de cada tasa amigable en una escala
+numérica ("1x".."9x" en Celestron): GUIDE=2x, CENTERING=5x, FIND=7x, MAX=9x."""
+
+
+def _numeric_rates(choices):
+    """Elementos numéricos ("1x", "2", ...) ordenados, o [] si no lo son."""
+    nums = [(int(re.match(r"^(\d+)x?$", n).group(1)), n)
+            for n in choices if re.match(r"^\d+x?$", n)]
+    return [n for _, n in sorted(nums)] if len(nums) == len(choices) else []
+
+
+def _numeric_rate_for(name, choices):
+    """Elemento numérico para una tasa amigable (ej: FIND → "7x" de 9)."""
+    nums = _numeric_rates(choices)
+    pos = _NUMERIC_RATE_POS.get(name)
+    if not nums or pos is None:
+        return None
+    return nums[max(0, math.ceil(pos * len(nums)) - 1)]
+
+
+def _numeric_friendly(elem, choices):
+    """Tasa amigable más cercana a un elemento numérico (ej: "8x" → FIND)."""
+    nums = _numeric_rates(choices)
+    if elem not in nums:
+        return None
+    i = nums.index(elem)
+    return min(_NUMERIC_RATE_POS,
+               key=lambda k: abs(nums.index(_numeric_rate_for(k, choices)) - i))
+
+
 def _friendly_rate(elem):
     """Nombre amigable (GUIDE/CENTERING/FIND/MAX) a partir de un elemento.
 
@@ -740,6 +771,14 @@ class TelescopeController:
         logger.info("Telescopio: tasa slew → %s", name)
         prop = self._require(SLEW_RATE)
         choices = [n for n in prop.elements if not n.endswith("_VALUE")]
+        # Monturas con escala numérica (Celestron: 1x..9x): se reparten las
+        # cuatro tasas amigables a lo largo de la escala. Antes "5x" se
+        # tomaba como rango 5 y FIND acababa en 3x (muy lenta) y MAX en 4x.
+        match = _numeric_rate_for(name, choices)
+        if match is not None:
+            self.indi.set_switch(self.device, SLEW_RATE, match)
+            persist.update(telescope_rate=name)
+            return name
         match = next((n for n in choices if _rate_rank(n) == _RATE_RANK.get(name)), None)
         if match is None:
             for pref in config.TELESCOPE_PREFERRED_RATES:
@@ -771,7 +810,9 @@ class TelescopeController:
         prop = self.indi.get_property(self.device, SLEW_RATE)
         if prop is None:
             return None
-        return [_friendly_rate(n) for n, e in prop.elements.items() if e.value == "On"]
+        choices = [n for n in prop.elements if not n.endswith("_VALUE")]
+        return [_numeric_friendly(n, choices) or _friendly_rate(n) or n
+                for n, e in prop.elements.items() if e.value == "On"]
 
     def goto(self, ra_hours, dec_degrees):
         """Mueve la montura a unas coordenadas RA/DEC específicas.
@@ -891,7 +932,10 @@ class TelescopeController:
         geo = self.indi.get_property(self.device, GEOGRAPHIC)
         if hor is not None and hor.value("ALT") is not None:
             alt, az = hor.value("ALT"), hor.value("AZ")
-        elif geo is not None and geo.value("LAT") is not None and geo.value("LONG") is not None:
+        # LAT=LONG=0 es la ubicación por defecto de INDI (sin configurar): con
+        # ella el alt/az calculado sería falso, mejor no mostrar nada.
+        elif geo is not None and geo.value("LAT") is not None and geo.value("LONG") is not None \
+                and (geo.value("LAT"), geo.value("LONG")) != (0.0, 0.0):
             alt, az = _alt_az(ra, dec, geo.value("LAT"), geo.value("LONG"))
         return {
             "ra_hours": ra,

@@ -231,6 +231,25 @@ def main():
     pos = tel.position()
     assert pos["alt"] is not None and pos["az"] is not None, pos
 
+    # --- ubicación sin configurar (LAT=LONG=0): sin alt/az falsos -----------
+    indi.props[dev]["GEOGRAPHIC_COORD"] = _prop(dev, "GEOGRAPHIC_COORD", "number",
+                                                {"LAT": 0.0, "LONG": 0.0, "ELEV": 0.0})
+    pos = tel.position()
+    assert pos["alt"] is None and pos["az"] is None, pos
+
+    # --- velocidades numéricas (Celestron: 1x..9x) ------------------------------
+    indi5, dev5 = _mkindi()
+    indi5.props[dev5]["TELESCOPE_SLEW_RATE"] = _prop(
+        dev5, "TELESCOPE_SLEW_RATE", "switch",
+        {"%dx" % i: ("On" if i == 5 else "Off") for i in range(1, 10)}, rule="OneOfMany")
+    tel5 = TelescopeController(indi5, device=dev5)
+    assert tel5.current_rate() == ["CENTERING"], tel5.current_rate()
+    for name, elem in (("GUIDE", "2x"), ("CENTERING", "5x"), ("FIND", "7x"), ("MAX", "9x")):
+        assert tel5.set_rate(name) == name
+        assert indi5.sent[-1] == ("switch", dev5, "TELESCOPE_SLEW_RATE", {elem: "On"}), indi5.sent[-1]
+        assert tel5.current_rate() == [name]
+    print("OK: velocidades numéricas repartidas (2x/5x/7x/9x)")
+
     print("OK: todos los tests del telescopio (INDI)")
 
 
