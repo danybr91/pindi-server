@@ -1,5 +1,6 @@
 // Vídeo en vivo, zoom/retícula/pantalla completa, filtros de vista e histograma.
 import { $, api, sleep, store } from "./util.js";
+import * as exposure from "./exposure.js";
 
 // ======================================================= estado y constantes
 // ---- vídeo ----
@@ -29,7 +30,8 @@ let _bestFocus = 0, _focusTimer = null;
 
 // =============================================================== API pública
 // Estado de la cámara → vídeo y superposiciones (fps, resolución, mensaje).
-export function update(cam) {
+export function update(cam, recording) {
+  exposure.setState(cam, recording);
   const wantVideo = cam.connected && cam.streaming;
   if (wantVideo !== _videoOn) { if (wantVideo) startVideo(); else stopVideo(); }
   const info = [];
@@ -117,7 +119,7 @@ function imageRect() {
   return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
 }
 function roiStart(e) {
-  if (e.target.closest("#tools, #focusOvl") || !view.naturalWidth) return;
+  if (e.target.closest("#tools, #meters") || !view.naturalWidth) return;
   _roi = { x: e.clientX, y: e.clientY };
   try { stage.setPointerCapture(e.pointerId); } catch (err) {}  // seguir el arrastre fuera del vídeo
   roiDraw(e);
@@ -180,16 +182,19 @@ function computeHist() {
   // quemado de pocos píxeles se diluiría y no se vería saturado.
   hctx.imageSmoothingEnabled = false;
   hctx.drawImage(view, 0, 0, w, h);
-  const d = hctx.getImageData(0, 0, w, h).data, bins = new Uint32Array(256);
+  const d = hctx.getImageData(0, 0, w, h).data, bins = new Uint32Array(256), peak = new Uint32Array(256);
   let saturated = 0;
   // Luminancia con enteros (0,30·R + 0,59·G + 0,11·B escalado por 256): más
   // rápido que con decimales. Saturado: algún canal a tope (>= 250, el JPEG
   // no deja siempre el 255 exacto); ahí se pierde el detalle.
   for (let i = 0; i < d.length; i += 4) {
     bins[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
-    if (d[i] >= 250 || d[i + 1] >= 250 || d[i + 2] >= 250) saturated++;
+    // Canal más alto (para el exposímetro): lo que se quema primero.
+    const m = Math.max(d[i], d[i + 1], d[i + 2]);
+    peak[m]++;
+    if (m >= 250) saturated++;
   }
-  return { bins, total: w * h, saturated };
+  return { bins, peak, total: w * h, saturated };
 }
 function percentile(hist, p) {
   let acc = 0; const target = hist.total * p;
@@ -216,10 +221,16 @@ function drawHist() {
   hg.fillText(pct > 0 ? "saturado " + (pct < 0.1 ? "<0,1" : pct.toFixed(1)) + " %" : "sin saturar", 4, 12);
 }
 function refreshHist() {
-  const needed = stage.classList.contains("histo") || $("vAutoLive").checked;
+  const metering = stage.classList.contains("exposure");
+  const needed = metering || stage.classList.contains("histo") || $("vAutoLive").checked;
   _hist = needed ? computeHist() : null;
   if ($("vAutoLive").checked) autoStretch();
+  if (metering) exposure.update(_hist);
   drawHist();
+}
+function setExposureMeter(on) {
+  stage.classList.toggle("exposure", on); $("tExp").classList.toggle("active", on);
+  if (!on) exposure.setAuto(false);  // oculto no debe seguir cambiando la exposición
 }
 
 // ---- enfoque ----
@@ -271,7 +282,7 @@ stage.addEventListener("wheel", e => {
 // El arrastre sobre la imagen recorta (modo ROI) o desplaza (con zoom).
 stage.addEventListener("pointerdown", e => {
   if (stage.classList.contains("roi")) return roiStart(e);
-  if (zoom <= 1 || e.target.closest("#tools, #focusOvl")) return;
+  if (zoom <= 1 || e.target.closest("#tools, #meters")) return;
   _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
 });
 stage.addEventListener("pointermove", e => {
@@ -308,4 +319,5 @@ applyFilters();
 // ---- histograma y enfoque ----
 setInterval(refreshHist, 700);
 $("tFocus").onclick = () => setFocus(!stage.classList.contains("focus"));
+$("tExp").onclick = () => setExposureMeter(!stage.classList.contains("exposure"));
 $("focusReset").onclick = () => { _bestFocus = 0; };

@@ -34,8 +34,16 @@ header h1 { font-size:16px; margin:0; }
 #histo { position:absolute; right:8px; bottom:48px; width:256px; height:80px; background:rgba(0,0,0,.55);
          border-radius:6px; display:none; }
 #stage.histo #histo { display:block; }
-#focusOvl { top:8px; right:8px; display:none; pointer-events:auto; width:220px; }
-#stage.focus #focusOvl { display:block; }
+/* Exposímetro y enfoque, apilados arriba a la derecha. */
+#meters { position:absolute; top:8px; right:8px; display:flex; flex-direction:column; gap:6px; width:240px; }
+#meters .ovl { position:static; pointer-events:auto; display:none; }
+#stage.focus #focusOvl, #stage.exposure #expOvl { display:block; }
+#expState { color:var(--dim); }
+.exp-auto { float:right; }
+.exp-track { position:relative; height:8px; background:rgba(255,255,255,.15); border-radius:4px; margin:4px 0; }
+#expBandBar { position:absolute; top:0; bottom:0; background:rgba(46,204,113,.35); border-radius:4px; }
+#expMark { position:absolute; top:-3px; width:3px; height:14px; margin-left:-1px; border-radius:1px; }
+.exp-cfg input { width:48px; padding:0 4px; font-size:11px; }
 #stage.roi { cursor:crosshair; }
 #roiBox { position:absolute; display:none; border:1px dashed #ffd24d; background:rgba(255,210,77,.08); pointer-events:none; }
 #focusOvl button { padding:0 6px; font-size:11px; float:right; }

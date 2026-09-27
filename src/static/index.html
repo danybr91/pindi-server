@@ -52,10 +52,20 @@
     <div id="capOvl" class="ovl"></div>
     <div id="drvMsg" class="ovl"></div>
     <canvas id="histo" width="256" height="80" title="Histograma (luminancia, escala log) y píxeles saturados"></canvas>
-    <div id="focusOvl" class="ovl" title="Nitidez del centro de la imagen: enfoca buscando el máximo">
-      Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b>
-      <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
-      <div class="focus-track"><div id="focusBar"></div></div>
+    <div id="meters">
+      <div id="expOvl" class="ovl" title="Nivel de las zonas más brillantes (percentil 99,9): mantenlo dentro de la franja verde">
+        Exposición <b id="expVal">–</b> <span id="expState"></span>
+        <label class="exp-auto" title="Ajusta la exposición de stream para volver a la franja (nunca mientras se graba)">
+          <input type="checkbox" id="expAuto"> auto</label>
+        <div class="exp-track"><div id="expBandBar"></div><div id="expMark"></div></div>
+        <div class="exp-cfg">objetivo <input type="number" id="expLo" min="1" max="93"> –
+          <input type="number" id="expHi" min="3" max="95"> %</div>
+      </div>
+      <div id="focusOvl" class="ovl" title="Nitidez del centro de la imagen: enfoca buscando el máximo">
+        Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b>
+        <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
+        <div class="focus-track"><div id="focusBar"></div></div>
+      </div>
     </div>
     <div id="tools">
       <button id="zOut" title="Alejar">&minus;</button>
@@ -63,6 +73,7 @@
       <button id="zIn" title="Acercar">+</button>
       <button id="tReticle" title="Retícula">&#8982;</button>
       <button id="tHisto" class="active" title="Histograma">&#9636;</button>
+      <button id="tExp" title="Exposímetro: nivel de brillo y exposición automática">&#9728;</button>
       <button id="tFocus" title="Ayuda de enfoque">&#9678;</button>
       <button id="tRoi" hidden title="Recortar: arrastra un rectángulo sobre la imagen (más fps en planetas)">&#11034;</button>
       <button id="tRoiReset" hidden title="Quitar el recorte: sensor completo">&#10005;&#11034;</button>

@@ -37,7 +37,7 @@ function setNight(on) { document.documentElement.classList.toggle("night", on); 
 function setTabDot(name, state) { $("tabDot-" + name).className = "dot " + state; }
 function applyStatus(s) {
   setBadge($("bIndi"), s.indi_connected ? "on" : "off", "INDI: " + (s.indi_connected ? "conectado" : "sin conexión"));
-  video.update(s.camera);
+  video.update(s.camera, s.recording);
   setTabDot("camera", camera.update(s));
   setTabDot("telescope", telescope.update(s));
 }

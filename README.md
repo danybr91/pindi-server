@@ -16,6 +16,9 @@ montura que tenga driver INDI.
 
 - **Vídeo en vivo** de la cámara, con zoom, retícula, histograma con aviso de
   saturación, ayuda de enfoque y filtros de vista.
+- **Exposímetro** (☀) para Sol, Luna y planetas: indica si el brillo está
+  dentro de una franja objetivo y, si se activa, corrige la exposición sola
+  (nunca durante una grabación) para que no cambie al pasar nubes.
 - **Instantáneas FITS** con cuenta atrás, y **grabación de vídeo** en AVI
   (reproducible en VLC y aceptado por AutoStakkert!, PIPP o RegiStax).
 - **Montura**: cruceta con paro de seguridad, velocidad, seguimiento y **goto**
@@ -112,8 +115,8 @@ reconecta sola si se reinicia.
 1. **Cámara**: elige la cámara y pulsa *Conectar*. El vídeo arranca solo.
 2. **Telescopio**: conecta la montura. Elige un objeto (botones del sistema
    solar o buscador) y pulsa *Ir*.
-3. **Enfoca** con ◎ buscando el valor máximo, y ajusta la exposición hasta que
-   el histograma diga *sin saturar*.
+3. **Enfoca** con ◎ buscando el valor máximo, y ajusta la exposición con el
+   exposímetro (☀) hasta que el nivel quede en la franja verde.
 4. **Graba** (con duración fija si quieres) o haz una **instantánea**. Los
    archivos se descargan desde la misma pestaña, uno a uno o en un ZIP.
 
