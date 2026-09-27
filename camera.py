@@ -153,6 +153,12 @@ FPS_LIMIT_PROP = "LIMITS"
 FPS_LIMIT_ELEM = "LIMITS_PREVIEW_FPS"
 """str: Elemento que contiene el límite de FPS."""
 
+V4L2_FORMAT = "V4L2_FORMAT"
+"""str: Formato de captura de las webcams ``indi_v4l2_ccd`` (YUYV, Motion-JPEG...)."""
+
+V4L2_SIZE = "V4L2_SIZE_DISCRETE"
+"""str: Resoluciones de captura de ``indi_v4l2_ccd``."""
+
 CCD_GAIN = "CCD_GAIN"
 """str: Propiedad de ganancia del sensor."""
 
@@ -816,6 +822,7 @@ class CameraController:
         st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
         if st is None:
             raise CameraError("El dispositivo no soporta streaming (sin %s)" % STREAMING)
+        self._select_v4l2_format(config.V4L2_STREAM_FORMAT, timeout)
         enc = self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout)
         if enc is None:
             raise CameraError("El dispositivo no soporta codificadores (sin %s)" % STREAM_ENCODER)
@@ -836,6 +843,39 @@ class CameraController:
             raise CameraError(self.last_error)
         self._stream_since = time.time()
         logger.info("Streaming iniciado en %s", self.device)
+
+    def _select_v4l2_format(self, want, timeout):
+        """Elige el formato de captura ``want`` en webcams ``indi_v4l2_ccd``.
+
+        El video usa ``config.V4L2_STREAM_FORMAT`` y las instantáneas
+        ``config.V4L2_SNAPSHOT_FORMAT``. El driver resetea la resolución al
+        cambiar de formato, así que se vuelve a seleccionar la que había
+        (si existe en el nuevo formato).
+        """
+        want = (want or "").upper()
+        fmt = self.indi.get_property(self.device, V4L2_FORMAT)
+        if not want or fmt is None:
+            return
+        elem = next((n for n, e in fmt.elements.items()
+                     if want in n.upper() or want in (e.label or "").upper()), None)
+        if elem is None or fmt.switch(elem):
+            return
+        size = self.indi.get_property(self.device, V4L2_SIZE)
+        before = next((n for n, e in size.elements.items() if e.value == "On"), None) if size else None
+        logger.info("V4L2: formato de captura → %s (resolución %s)", elem, before)
+        self.indi.set_switch(self.device, V4L2_FORMAT, elem)
+        if self.indi.wait_property(self.device, V4L2_FORMAT, timeout=timeout,
+                                   check=lambda p: p.switch(elem)) is None:
+            logger.warning("El driver no aplicó el formato de captura %s", elem)
+            return
+        if before is None:
+            return
+        size = self.indi.wait_property(self.device, V4L2_SIZE, timeout=min(timeout, 2.0),
+                                       check=lambda p: not p.switch(before))
+        if size is not None and before in size.elements:
+            self.indi.set_switch(self.device, V4L2_SIZE, before)
+            self.indi.wait_property(self.device, V4L2_SIZE, timeout=timeout,
+                                    check=lambda p: p.switch(before))
 
     @_exclusive
     def stop_stream(self):
@@ -1403,6 +1443,7 @@ class CameraController:
         if was_streaming:
             self.stop_stream()
         try:
+            self._select_v4l2_format(config.V4L2_SNAPSHOT_FORMAT, 10)
             with self._frame_cond:
                 seq = self._capture_seq
             self.indi.set_number(self.device, CCD_EXPOSURE,

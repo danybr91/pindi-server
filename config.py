@@ -172,6 +172,23 @@ Se envía a la propiedad INDI ``LIMITS`` > ``LIMITS_PREVIEW_FPS``.
 El driver puede ignorar este límite si es demasiado alto para el hardware.
 """
 
+V4L2_STREAM_FORMAT = _env("PISERVER_V4L2_STREAM_FORMAT", default="JPEG")
+"""str: Formato de captura de las webcams ``indi_v4l2_ccd`` para el video.
+
+Se elige la opción de ``V4L2_FORMAT`` cuyo nombre contenga este texto
+(``JPEG`` → "Motion-JPEG"). Con algunas webcams en YUYV el driver descarta
+todos los frames del stream ("Invalid source buffer size"); en Motion-JPEG
+funcionan y gastan menos CPU. Vacío = no tocar el formato del driver.
+"""
+
+V4L2_SNAPSHOT_FORMAT = _env("PISERVER_V4L2_SNAPSHOT_FORMAT", default="YUYV")
+"""str: Formato de captura de las webcams ``indi_v4l2_ccd`` para instantáneas.
+
+``indi_v4l2_ccd`` 1.9.9 se cuelga al hacer una exposición individual en
+Motion-JPEG; en YUYV funciona y el FITS no arrastra la compresión JPEG.
+Vacío = no tocar el formato del driver.
+"""
+
 SNAPSHOT_EXPOSURE = float(_env("PISERVER_SNAPSHOT_EXPOSURE", default="1.0"))
 """float: Exposición por defecto para capturas individuales (segundos).
 

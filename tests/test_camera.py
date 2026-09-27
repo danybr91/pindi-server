@@ -183,6 +183,34 @@ def main():
     assert cam2.settings()["properties"]["gain"]["value"] == 42.0
     print("OK: settings con nombres de elemento no estándar")
 
+    # --- webcams V4L2: formato JPEG conservando la resolución ------------------
+    v4l = FakeINDI()
+    v4l.props["V4L2_FORMAT"] = _prop("V4L2_FORMAT", "switch",
+                                     {"YUYV 4:2:2": "On", "Motion-JPEG": "Off"}, rule="OneOfMany")
+    v4l.props["V4L2_SIZE_DISCRETE"] = _prop("V4L2_SIZE_DISCRETE", "switch",
+                                            {"320x240": "Off", "1280x720": "On"}, rule="OneOfMany")
+    orig = v4l._set
+
+    def driver(kind, name, values):  # como indi_v4l2_ccd: al cambiar formato vuelve a 320x240
+        orig(kind, name, values)
+        if name == "V4L2_FORMAT":
+            orig("switch", "V4L2_SIZE_DISCRETE", {"320x240": "On"})
+    v4l._set = driver
+    cam3 = CameraController(v4l, device=DEV)
+    cam3._select_v4l2_format("JPEG", 0.5)
+    assert v4l.props["V4L2_FORMAT"].switch("Motion-JPEG")
+    assert v4l.props["V4L2_SIZE_DISCRETE"].switch("1280x720"), v4l.sent
+    n = len(v4l.sent)
+    cam3._select_v4l2_format("JPEG", 0.5)
+    assert len(v4l.sent) == n, "no debe reenviar si ya está en JPEG"
+    cam3._select_v4l2_format("YUYV", 0.5)
+    assert v4l.props["V4L2_FORMAT"].switch("YUYV 4:2:2")
+    assert v4l.props["V4L2_SIZE_DISCRETE"].switch("1280x720")
+    cam3._select_v4l2_format("", 0.5)
+    assert v4l.props["V4L2_FORMAT"].switch("YUYV 4:2:2"), "vacío = no tocar"
+    print("OK: webcams V4L2: JPEG/YUYV con la resolución conservada")
+
+    # --- desconectar a propósito no reconecta -----------------------------------
     cam.disconnect()
     assert ("switch", DEV, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent
     print("OK: todos los tests de la cámara")
