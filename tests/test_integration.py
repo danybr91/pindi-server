@@ -125,9 +125,17 @@ def main():
     assert tel.connected, "telescopio no conectado"
     tel.set_rate("FIND")
     tel.goto(6.25, -30.5)
+    # el goto es asíncrono: esperar a que la montura llegue al destino
+    deadline = time.time() + 90
     pos = tel.position()
-    assert pos is not None and pos["ra"], pos
-    print("OK: telescopio movido a %s / %s" % (pos["ra"], pos["dec"]))
+    while time.time() < deadline:
+        pos = tel.position()
+        if pos and not pos["slewing"] and abs(pos["ra_hours"] - 6.25) < 0.05 \
+                and abs(pos["dec_degrees"] + 30.5) < 0.5:
+            break
+        time.sleep(0.5)
+    assert pos and abs(pos["ra_hours"] - 6.25) < 0.05 and abs(pos["dec_degrees"] + 30.5) < 0.5, pos
+    print("OK: telescopio en %s / %s (alt %s°)" % (pos["ra"], pos["dec"], pos["alt"]))
     tel.tracking(True)
     tel.abort()
 
