@@ -622,7 +622,10 @@ class TelescopeController:
         if elem is None:
             raise TelescopeError("El telescopio no expone el movimiento %s" % direction)
         with self._motion_lock:
+            # Cada llamada es un "latido": renueva el plazo de parada.
             self._motion_deadline = time.monotonic() + config.TELESCOPE_MOTION_TIMEOUT
+            # Latido de la misma dirección: no se reenvía nada al driver
+            # (la web repite cada 300 ms; sin esto serían ~3 comandos/s).
             if self._motion.get(prop_name) == elem:
                 return
             self._motion[prop_name] = elem
@@ -639,6 +642,9 @@ class TelescopeController:
         self._motion_thread.start()
 
     def _motion_watchdog(self):
+        # Hilo de seguridad: si la web deja de mandar latidos (red caída,
+        # pestaña cerrada, pointerup perdido) para la montura. Revisa 10 veces
+        # por segundo: coste despreciable y parada en ~1,1 s como mucho.
         while True:
             time.sleep(0.1)
             with self._motion_lock:

@@ -280,6 +280,9 @@ def _exclusive(method):
     """Ejecuta el método con el lock de operaciones de la cámara."""
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
+        # RLock (reentrante): connect() llama a start_stream() y snapshot() a
+        # stop/start_stream() con el lock ya tomado. Con timeout para que una
+        # petición HTTP no se quede colgada durante una captura larga.
         if not self._op_lock.acquire(timeout=_OP_TIMEOUT):
             busy = " (captura en curso)" if self._capture_active() else ""
             raise CameraError("Cámara ocupada%s" % busy)
@@ -487,6 +490,9 @@ class CameraController:
             was = self.connected
             self.connected = prop.switch(CONNECT_ELEM)
             if self.connected and not was:
+                # Solo envía mensajes (no espera respuesta): seguro dentro del
+                # hilo de red. Cubre el caso de que el driver ya estuviera
+                # conectado al arrancar la app.
                 self._enable_blobs()
             elif not self.connected:
                 self.streaming = False
@@ -501,7 +507,11 @@ class CameraController:
                 return
             blob = elem.value
             fmt = elem.attrs.get("format", "")
+            # logger.debug con argumentos (no con "%" ya formateado): con el
+            # nivel INFO no se formatea nada, y esto se ejecuta ~10 veces/s.
             logger.debug("CCD1 blob recibido: size=%d format=%s", len(blob), fmt)
+            # Video y capturas comparten el BLOB CCD1; el atributo format los
+            # distingue (.stream_jpg frente a .fits).
             video = _is_video_format(fmt)
             with self._frame_cond:
                 if video:
@@ -512,8 +522,14 @@ class CameraController:
                 else:
                     self._capture = blob
                     self._capture_format = fmt
+                    # Número de secuencia: snapshot() espera una captura
+                    # posterior a la que había al empezar, nunca una antigua.
                     self._capture_seq += 1
+                # Despierta a los que esperan en wait_frame()/_wait_capture():
+                # sin sondeo, el frame llega al navegador en cuanto entra.
                 self._frame_cond.notify_all()
+            # Los listeners (la grabación) reciben el JPEG tal cual: no se
+            # decodifica ni recomprime nada en la Pi.
             if video:
                 for listener in self.frame_listeners:
                     try:
@@ -691,6 +707,7 @@ class CameraController:
         para no generarlogs excesivos.
         """
         while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL):
+            # Driver caído y relanzado por indiserver (desconectado): reconectar.
             if self._want_connected and not self.connected:
                 self._auto_reconnect()
                 continue
@@ -698,6 +715,9 @@ class CameraController:
                 self._watchdog_restarts = 0
                 continue
             now = time.time()
+            # Si el último frame es anterior al arranque del stream (p. ej. tras
+            # una instantánea), se cuenta desde el arranque: si no, se
+            # reiniciaría en bucle sin dar tiempo al driver a enviar el primero.
             if self.last_frame_time > self._stream_since:
                 stale = now - self.last_frame_time > STREAM_STALL_TIMEOUT
             else:
@@ -714,6 +734,8 @@ class CameraController:
                     "Stream sin frames; reiniciando (%d/%d) (streaming=%s, último frame %.1fs)",
                     self._watchdog_restarts + 1, _WATCHDOG_MAX_RESTARTS,
                     self.streaming, now - self.last_frame_time if self.last_frame_time else None)
+                # Si hay otra operación en marcha (una captura, un clic en
+                # "Conectar"...) el watchdog no interviene: lo intenta después.
                 if not self._op_lock.acquire(blocking=False):
                     continue
                 self._watchdog_restarts += 1
@@ -857,15 +879,21 @@ class CameraController:
         st = self.indi.wait_property(self.device, STREAMING, timeout=timeout)
         if st is None:
             raise CameraError("El dispositivo no soporta streaming (sin %s)" % STREAMING)
+        # Webcams V4L2: en YUYV el driver 1.9.9 descarta todos los frames.
         self._select_v4l2_format(config.V4L2_STREAM_FORMAT, timeout)
         enc = self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout)
         if enc is None:
             raise CameraError("El dispositivo no soporta codificadores (sin %s)" % STREAM_ENCODER)
+        # MJPEG: el driver entrega cada frame ya comprimido en JPEG. La app
+        # lo reenvía al navegador y lo mete en el AVI sin decodificarlo, así
+        # que la Pi no gasta CPU en video (~15 % para 1280x720 a 9 fps).
         if "MJPEG" in enc.elements and not enc.switch("MJPEG"):
             self.indi.set_switch(self.device, STREAM_ENCODER, "MJPEG")
             if self.indi.wait_property(self.device, STREAM_ENCODER, timeout=timeout,
                                        check=lambda p: p.switch("MJPEG")) is None:
                 logger.warning("El driver no aplicó MJPEG en %s", STREAM_ENCODER)
+        # Se aplica la última exposición elegida por el usuario (no la de
+        # config), para no perderla tras una instantánea o un reinicio.
         if self.indi.get_property(self.device, STREAM_EXPOSURE_PROP) is not None:
             self.set_stream_exposure(self.stream_exposure)
         if not st.switch(STREAM_ON_ELEM):
@@ -895,6 +923,8 @@ class CameraController:
                      if want in n.upper() or want in (e.label or "").upper()), None)
         if elem is None or fmt.switch(elem):
             return
+        # El driver vuelve a la resolución mínima (320x240) al cambiar de
+        # formato: se apunta la actual para re-seleccionarla después.
         size = self.indi.get_property(self.device, V4L2_SIZE)
         before = next((n for n, e in size.elements.items() if e.value == "On"), None) if size else None
         logger.info("V4L2: formato de captura → %s (resolución %s)", elem, before)
@@ -905,6 +935,8 @@ class CameraController:
             return
         if before is None:
             return
+        # El driver puede anunciar el reset de resolución un poco después de
+        # confirmar el formato: se espera hasta 2 s a que cambie.
         size = self.indi.wait_property(self.device, V4L2_SIZE, timeout=min(timeout, 2.0),
                                        check=lambda p: not p.switch(before))
         if size is not None and before in size.elements:
@@ -969,6 +1001,9 @@ class CameraController:
         ...     yield (b"--frame\\r\\n" + frame + b"\\r\\n")
         """
         with self._frame_cond:
+            # Espera el SIGUIENTE frame (distinto del último visto): así el
+            # long-polling de /stream/frame?next=1 nunca devuelve el mismo
+            # frame dos veces y no gira en vacío.
             deadline = time.monotonic() + timeout
             last = self.last_frame_time
             while self.last_frame_time == last:
@@ -1477,9 +1512,14 @@ class CameraController:
         was_streaming = self.streaming
         if was_streaming:
             self.stop_stream()
+        # Webcams V4L2 (driver 1.9.9): la exposición individual deja la
+        # webcam en exposición manual (~2 fps de video) y en Motion-JPEG
+        # cuelga el driver. Se guardan los controles y se expone en YUYV.
         controls = self._v4l2_exposure_controls()
         try:
             self._select_v4l2_format(config.V4L2_SNAPSHOT_FORMAT, 10)
+            # Secuencia ANTES de pedir la exposición: así una captura que
+            # llegue muy rápido no se pierde ni se confunde con una anterior.
             with self._frame_cond:
                 seq = self._capture_seq
             self.indi.set_number(self.device, CCD_EXPOSURE,
@@ -1489,11 +1529,14 @@ class CameraController:
                 ext = fmt if fmt.startswith(".") else ".fits"
                 filename = "snapshot_%s%s" % (time.strftime("%Y%m%d_%H%M%S"), ext)
             path = os.path.join(config.RECORDINGS_DIR, filename)
+            # El BLOB ya viene como FITS del driver: se guarda tal cual.
             with open(path, "wb") as fh:
                 fh.write(blob)
             logger.info("Snapshot guardado: %s (%d bytes)", path, len(blob))
             return path
         finally:
+            # También si la captura falla: la webcam vuelve a como estaba y
+            # start_stream() devuelve el formato de video (Motion-JPEG).
             self._restore_controls(controls)
             if was_streaming:
                 self.start_stream()

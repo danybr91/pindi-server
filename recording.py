@@ -298,6 +298,8 @@ class AVIRecorder:
         """Escribe ``self.fps`` en avih (µs/frame) y strh (dwScale/dwRate)."""
         fh = self._fh
         pos = fh.tell()
+        # La tasa va en dos sitios: avih (microsegundos por frame) y strh
+        # (dwRate/dwScale). Con dwScale=1000 caben fps fraccionarios (9,87).
         fh.seek(self._avih_data_pos)
         fh.write(struct.pack("<I", int(round(1000000 / self.fps))))
         fh.seek(self._strh_data_pos + 20)
@@ -312,6 +314,10 @@ class AVIRecorder:
         float or None
             ``(frames - 1) / (t_último - t_primero)``.
         """
+        # Los fps del stream INDI no son fijos (dependen de la exposición por
+        # frame, de la luz y de la CPU): se miden en lugar de suponer 30. Con
+        # fps fijos el AVI de la versión anterior se reproducía 3 veces más
+        # rápido de lo real.
         if self.frames < 2 or self._last_t <= self._first_t:
             return None
         return (self.frames - 1) / (self._last_t - self._first_t)
@@ -344,6 +350,9 @@ class AVIRecorder:
         >>> recorder.frames
         1
         """
+        # El JPEG del driver se escribe tal cual (MJPEG = JPEGs seguidos): no
+        # hay decodificación ni recompresión, así que grabar casi no cuesta
+        # CPU en la Pi. Solo se apunta el offset para el índice idx1.
         fh = self._fh
         offset = fh.tell() - self._movi_data_start
         size = len(jpeg)
@@ -351,6 +360,7 @@ class AVIRecorder:
         fh.write(struct.pack("<I", size))
         fh.write(jpeg)
         if size % 2:
+            # RIFF exige que cada chunk ocupe un número par de bytes.
             fh.write(b"\x00")
         self._idx.append((offset, size))
         self.frames += 1
@@ -464,6 +474,9 @@ class RecordingManager:
         jpeg : bytes
             Frame JPEG recibido del streaming de la cámara.
         """
+        # Se ejecuta en el hilo de red INDI con cada frame: solo escribe a
+        # disco. Por eso start() no hace nada lento con este lock tomado
+        # (antes reiniciaba el stream dentro del lock y bloqueaba este hilo).
         with self._lock:
             rec = self.recorder
             if rec is not None:
@@ -514,6 +527,8 @@ class RecordingManager:
         """
         if self.recorder is not None:
             raise RuntimeError("Ya hay una grabación en curso")
+        # Fuera del lock: ensure_stream() puede tardar segundos esperando al
+        # driver, y ese driver necesita que el hilo de red siga libre.
         try:
             self.camera.ensure_stream()
         except Exception:
@@ -524,6 +539,7 @@ class RecordingManager:
         width, height = jpeg_size(frame)
         if not width:
             raise RuntimeError("No se pudo leer el tamaño del frame JPEG")
+        # Valor provisional para la cabecera; close() lo sustituye por el medido.
         fps = config.STREAM_FPS_LIMIT
         with self._lock:
             if self.recorder is not None:

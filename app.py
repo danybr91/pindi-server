@@ -130,6 +130,8 @@ _PUBLIC_PATHS = {"/", "/api/login", "/api/docs/", "/favicon.ico"}
 
 
 def _token_ok(token):
+    # compare_digest tarda lo mismo acierte o falle: no deja adivinar el
+    # token carácter a carácter midiendo tiempos de respuesta.
     return bool(token) and hmac.compare_digest(str(token), config.API_TOKEN)
 
 
@@ -725,6 +727,12 @@ def stream_frame():
     Response
         JPEG con Content-Type ``image/jpeg``, o 204 si no hay streaming.
     """
+    # OPTIMIZACIÓN: la web anterior pedía /stream/frame en cada
+    # requestAnimationFrame (~60 peticiones/s) aunque la cámara diera 10 fps:
+    # la mayoría devolvían el mismo JPEG otra vez, y con 204 giraba en vacío.
+    # Con ?next=1 la petición espera (sin CPU, en una Condition) al siguiente
+    # frame nuevo: una petición por frame real, sin duplicados, y el frame
+    # sale hacia el navegador en cuanto el driver lo entrega.
     if not cam.streaming or not cam.connected:
         return Response(status=204)
     frame = cam.wait_frame(timeout=2) if "next" in request.args else cam.latest_frame
@@ -1129,6 +1137,16 @@ def api_events():
 
     Ocupa un hilo del servidor mientras el navegador lo mantiene abierto.
     """
+    # OPTIMIZACIÓN: antes la web hacía cuatro sondeos en bucle (estado cada
+    # 1,5 s, log cada 4 s, dispositivos cada 5 s, grabaciones cada 6 s): unas
+    # 60 peticiones por minuto por navegador, y los cambios llegaban tarde.
+    # Ahora hay una sola conexión abierta por la que el servidor empuja:
+    #   - el estado, solo si ha cambiado (se compara el JSON serializado);
+    #   - las líneas de log nuevas (número de secuencia, sin reenviar nada);
+    #   - la lista de grabaciones, mirando el disco como mucho cada 3 s.
+    # Entre vuelta y vuelta el hilo duerme en indi.wait_change() hasta que
+    # llega un cambio INDI (o 1 s, para refrescar contadores como la
+    # duración de la grabación): no consume CPU mientras no pasa nada.
     def gen():
         version = -1
         log_seq = 0
@@ -1136,6 +1154,8 @@ def api_events():
         next_files = 0.0
         keepalive = time.monotonic()
         while True:
+            # sort_keys: el mismo estado produce siempre el mismo texto, así
+            # que comparar cadenas detecta "sin cambios" y no se envía nada.
             data = json.dumps(_status(), sort_keys=True)
             if data != last_status:
                 last_status = data
@@ -1150,14 +1170,19 @@ def api_events():
                 if files != last_files:
                     last_files = files
                     yield "event: recordings\ndata: {\"files\": %s}\n\n" % files
+            # Comentario SSE cada 15 s: evita que proxies o waitress cierren la
+            # conexión por inactividad cuando no cambia nada.
             if now - keepalive > 15:
                 keepalive = now
                 yield ": keepalive\n\n"
             new_version = indi.wait_change(version, timeout=1.0)
             if new_version != version:
                 version = new_version
+                # Agrupa ráfagas: el telescopio moviéndose actualiza varias
+                # propiedades seguidas; como mucho ~5 envíos por segundo.
                 time.sleep(0.2)
 
+    # X-Accel-Buffering: que un proxy delante (nginx) no retenga los eventos.
     return Response(gen(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
@@ -1208,6 +1233,8 @@ if __name__ == "__main__":
             app,
             host=config.HOST,
             port=config.PORT,
+            # Cada navegador ocupa 2 hilos de forma continua (canal SSE +
+            # petición de frame en espera), más las peticiones sueltas.
             threads=config.WEB_THREADS,
         )
         logger.info("Arrancando waitress en %s:%s", config.HOST, config.PORT)

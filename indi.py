@@ -413,10 +413,14 @@ class _MessageParser:
 
     def __init__(self, on_message):
         self._on_message = on_message
+        # bytearray y no bytes: "+=" sobre bytes crea un objeto nuevo y copia
+        # todo el buffer en cada recv(); bytearray crece en su sitio.
         self._buf = bytearray()
-        self._pos = 0
-        self._depth = 0
-        self._start = 0
+        # Estado del escaneo para reanudarlo en el siguiente feed() en vez
+        # de volver a recorrer desde el principio (ver _scan_end).
+        self._pos = 0      # hasta dónde se ha escaneado ya
+        self._depth = 0    # profundidad de etiquetas abiertas en _pos
+        self._start = 0    # inicio de la etiqueta raíz del documento actual
 
     def _skip_tag(self, buf, i):
         """Salta un tag XML que empieza en ``i`` (tras '<' o '</').
@@ -459,6 +463,17 @@ class _MessageParser:
             El inicio de la etiqueta raíz queda en ``self._start`` (así se
             descartan comentarios o declaraciones entre documentos).
         """
+        # OPTIMIZACIÓN (el problema de rendimiento más grave de la versión
+        # anterior): antes se recorría el buffer byte a byte en Python y,
+        # además, desde el principio en cada feed(). Un FITS de 2,6 MB llega
+        # como ~3,5 MB de base64 en trozos de 64 KB, así que el coste era
+        # cuadrático: 150 s en la Raspberry Pi, con el hilo INDI (y el video)
+        # bloqueado. Ahora:
+        #   1. se salta de '<' en '<' con bytearray.find(), que está en C; el
+        #      base64 no contiene '<', así que un BLOB entero se salta de golpe;
+        #   2. se reanuda donde se quedó el feed() anterior (_pos/_depth), de
+        #      modo que cada byte se examina una sola vez.
+        # Resultado: el mismo FITS en 0,22 s en la Pi (0,01 s en un PC).
         buf = self._buf
         n = len(buf)
         i = self._pos
@@ -466,8 +481,12 @@ class _MessageParser:
         while True:
             i = buf.find(b"<", i)
             if i < 0:
+                # Nada más que escanear: todo lo que queda es texto (p. ej. un
+                # BLOB a medias). La próxima vez se sigue desde el final.
                 self._pos, self._depth = n, depth
                 return -1
+            # Comentarios, CDATA, instrucciones de proceso y declaraciones no
+            # cuentan como etiquetas; se saltan enteros. -2 = incompleto.
             end = -1
             for opener, closer in ((b"<!--", b"-->"), (b"<![CDATA[", b"]]>"),
                                    (b"<?", b"?>"), (b"<!", b">")):
@@ -483,8 +502,12 @@ class _MessageParser:
             closing = i + 1 < n and buf[i + 1] == 0x2F
             end = self._skip_tag(buf, i + (2 if closing else 1))
             if end < 0:
+                # Etiqueta cortada entre dos recv(): se reanudará desde su '<'.
                 break
             if depth == 0 and not closing:
+                # Etiqueta raíz: el documento empieza aquí, no en _buf[0]. Así
+                # un comentario o "<?xml?>" entre documentos no se pega al
+                # siguiente (expat lo rechazaría).
                 self._start = i
             if closing:
                 depth -= 1
@@ -510,9 +533,14 @@ class _MessageParser:
         root = []
         stack = []
         p = expat.ParserCreate()
+        # Sin buffer_text, expat entrega el texto de un BLOB en miles de
+        # trozos pequeños (una llamada a char() por trozo).
         p.buffer_text = True
 
         def start(name, attrs):
+            # El texto se acumula en una lista y se une al cerrar la etiqueta:
+            # concatenar str con "+=" dentro de un dict copia el texto entero
+            # en cada trozo (coste cuadrático con BLOBs de varios MB).
             node = {"name": name, "attrs": dict(attrs), "children": [], "text": []}
             if stack:
                 stack[-1]["children"].append(node)
@@ -571,8 +599,12 @@ class _MessageParser:
             if end < 0:
                 return  # documento incompleto: esperar más datos
             doc = bytes(self._buf[self._start:end])
+            # "del" recorta el bytearray en su sitio (sin crear otro buffer);
+            # el escaneo del siguiente documento empieza de cero.
             del self._buf[:end]
             self._pos = self._depth = self._start = 0
+            # Cada documento se parsea con un expat nuevo: un mensaje
+            # malformado se descarta sin romper los siguientes.
             self._parse_doc(doc)
 
 
@@ -635,10 +667,15 @@ class INDIClient:
         self.reconnect_delay = (reconnect_delay if reconnect_delay is not None
                                 else config.INDI_RECONNECT_DELAY)
 
+        # Un único lock protege el almacén. Condition permite que otros hilos
+        # esperen cambios (wait_property/wait_change) sin sondear con sleep:
+        # el hilo de red les avisa con notify_all() al llegar cada mensaje.
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self.devices = {}
         self.messages = {}
+        # Contador de cambios (sin contar BLOBs de video): el canal SSE de la
+        # web espera a que cambie en vez de recalcular el estado en bucle.
         self.version = 0
 
         self.connected = False
@@ -650,6 +687,7 @@ class INDIClient:
         self._parser = None
         self._stop = threading.Event()
         self._thread = None
+        # enableBLOB registrados, para re-enviarlos tras una reconexión.
         self._blob_modes = {}
 
     # ----------------------------------------------------------- arranque
@@ -781,6 +819,10 @@ class INDIClient:
         """
         sock = socket.create_connection((self.host, self.port),
                                         timeout=self.connect_timeout)
+        # Timeout corto solo para poder comprobar _stop; no es un límite de
+        # inactividad (un indiserver sin dispositivos activos puede estar
+        # callado mucho tiempo y eso es normal). Las caídas de red silenciosas
+        # las detecta el keepalive de TCP.
         sock.settimeout(1.0)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         self._parser = _MessageParser(self._handle_message)
@@ -791,6 +833,8 @@ class INDIClient:
         self.last_error = ""
         logger.info("Conectado al servidor INDI en %s:%s", self.host, self.port)
         self._send_raw(b'<getProperties version="1.7"/>')
+        # indiserver guarda los enableBLOB por conexión: tras reconectar, sin
+        # esto dejarían de llegar los frames de video.
         for (device, name), mode in blobs:
             self.enable_blob(device, name, mode)
 
@@ -807,6 +851,8 @@ class INDIClient:
         """
         while not self._stop.is_set():
             try:
+                # 64 KB por lectura: un frame JPEG (~200 KB en base64) llega en
+                # pocos recv() y el parser reanuda el escaneo entre ellos.
                 data = self._sock.recv(65536)
             except socket.timeout:
                 continue
@@ -920,9 +966,14 @@ class INDIClient:
                     elem.attrs.update(child["attrs"])
                     if value != old_value:
                         logger.debug("[%s] %s.%s: %r → %r", device, name, cname, old_value, value)
+            # Los frames de video (BLOB) llegan ~10 veces por segundo y no
+            # cambian el estado que muestra la web: no despiertan al SSE.
             if kind != "blob":
                 self.version += 1
             self._cond.notify_all()
+        # Los listeners se llaman fuera del lock: así un listener lento no
+        # bloquea a los hilos HTTP que consultan el almacén. Corren en el
+        # hilo de red, por eso no deben bloquear ni esperar propiedades.
         for listener in self._property_listeners:
             try:
                 listener(device, prop)
@@ -962,6 +1013,8 @@ class INDIClient:
             if not text:
                 return b""
             try:
+                # b64decode está en C y descarta los saltos de línea que
+                # indiserver intercala en el base64.
                 return base64.b64decode(text)
             except Exception:
                 logger.exception("BLOB base64 inválido en '%s'",
@@ -1065,6 +1118,9 @@ class INDIClient:
         >>> "CCD1" in client.properties("CCD Simulator")
         True
         """
+        # Copia superficial (solo el dict, no las Property): barata y evita
+        # "dictionary changed size during iteration" si el hilo de red
+        # añade o borra propiedades mientras otro hilo recorre la lista.
         with self._lock:
             return dict(self.devices.get(device, {}))
 
@@ -1083,6 +1139,8 @@ class INDIClient:
         int
             El ``version`` actual (igual al recibido si expiró el timeout).
         """
+        # wait_for duerme hasta el notify_all() del hilo de red: sin CPU en
+        # espera y sin la latencia de un sondeo con sleep.
         with self._cond:
             self._cond.wait_for(lambda: self.version != version, timeout)
             return self.version
@@ -1146,6 +1204,8 @@ class INDIClient:
         >>> if prop is None:
         ...     print("Timeout esperando conexión")
         """
+        # monotonic() y no time(): no le afectan los ajustes del reloj (NTP
+        # al arrancar la Pi, que no tiene reloj propio).
         deadline = time.monotonic() + (timeout if timeout is not None
                                        else config.INDI_CONNECT_TIMEOUT)
         with self._cond:
@@ -1157,6 +1217,7 @@ class INDIClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None if (state or check) else prop
+                # Se despierta con cada mensaje INDI y vuelve a comprobar.
                 self._cond.wait(remaining)
 
     # ------------------------------------------------------------ envío

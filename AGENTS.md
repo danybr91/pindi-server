@@ -76,7 +76,9 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 
 - **Python puro**: sin dependencias externas más allá de Flask. Todo el control
   hardware es INDI puro (TCP + XML).
-- **Sin comentarios** en el código a menos que el usuario los pida.
+- **Comentarios**: explican el *porqué* en los puntos no obvios (optimizaciones,
+  fallos de drivers que se sortean, decisiones de hilos). Mantenerlos al día al
+  cambiar ese código; no añadir comentarios que solo repitan lo que hace la línea.
 - **Logging** con `log.get_logger(name)` (basado en `logging` estándar).
 - **Config** siempre se lee de `config.py` (nunca hardcodear valores en otros módulos).
 - **Hilos**: `INDIClient` corre en un daemon thread con reconexión automática.

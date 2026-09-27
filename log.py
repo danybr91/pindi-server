@@ -123,6 +123,8 @@ class _MemoryHandler(logging.Handler):
         try:
             line = self.format(record) + "\n"
             with self._lock:
+                # Número de secuencia por línea: cada cliente SSE pide solo
+                # las posteriores a la última que recibió.
                 self._seq += 1
                 self._lines.append((self._seq, line))
                 self._size += len(line.encode("utf-8", errors="replace"))
@@ -164,6 +166,9 @@ class _MemoryHandler(logging.Handler):
         tuple[int, list[str]]
             Último número de secuencia y las (como mucho ``n``) líneas nuevas.
         """
+        # Se recorre desde el final y se para en la primera línea ya enviada:
+        # el canal SSE pide esto varias veces por segundo por cliente, y así el
+        # coste depende de las líneas nuevas, no del tamaño del buffer (~2 MB).
         new = []
         with self._lock:
             for s, line in reversed(self._lines):

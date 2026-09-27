@@ -361,6 +361,10 @@ setNight(store.get("night", false));
 // ------------------------------------------------------------------ vídeo
 // Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
 // frame nuevo, así que se pide uno tras otro sin duplicados.
+// Antes se pedía un frame en cada requestAnimationFrame (~60 peticiones/s con
+// una cámara de 10 fps) y se pintaba en un <canvas> estirado (imagen
+// deformada). Ahora hay una petición por frame real y un <img> con
+// object-fit: contain, que el navegador decodifica y escala por hardware.
 const view = $("view");
 let _videoOn = false, _videoGen = 0, _frameTimes = [];
 
@@ -369,10 +373,14 @@ async function _videoLoop(gen) {
     try {
       const resp = await fetch("/stream/frame?next=1", { cache: "no-store" });
       if (resp.status !== 200) { await sleep(500); continue; }
+      // blob: URL local; se libera (revokeObjectURL) al pintar el siguiente,
+      // si no cada frame de ~150 KB se quedaría en memoria.
       const url = URL.createObjectURL(await resp.blob());
       if (!_videoOn || gen !== _videoGen) { URL.revokeObjectURL(url); break; }
       const old = view.src;
       view.src = url;
+      // Espera a que el frame esté decodificado antes de liberar el anterior:
+      // así no hay parpadeo entre frames.
       await view.decode().catch(() => {});
       if (old) URL.revokeObjectURL(old);
       const now = performance.now();
@@ -383,6 +391,8 @@ async function _videoLoop(gen) {
     }
   }
 }
+// _videoGen identifica el bucle vigente: si se para y se vuelve a arrancar
+// rápido, el bucle viejo lo detecta y termina (no quedan dos pidiendo frames).
 function startVideo() {
   if (_videoOn) return;
   _videoOn = true; _frameTimes = [];
@@ -435,6 +445,10 @@ $("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen(
 // ------------------------------------------------------- filtros de vista
 // Niveles (negro/blanco) y gamma con un filtro SVG; brillo/contraste/saturación
 // con filtros CSS. Solo cambian lo que se ve, no la imagen del servidor.
+// Los aplica el navegador (en GPU) al <img>: no se procesa ningún píxel en
+// JavaScript, así que no cuesta CPU aunque lleguen 10 frames por segundo.
+// Niveles: salida = (entrada - negro) / (blanco - negro), una función lineal
+// (slope/intercept) de feComponentTransfer.
 const _VIEW = { vBlack: 0, vWhite: 1, vGamma: 1, vBright: 1, vContrast: 1, vSat: 1 };
 let _bypass = false;
 function applyFilters() {
@@ -464,12 +478,17 @@ applyFilters();
 const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
 const hg = $("histo").getContext("2d");
 let _hist = null;
+// El histograma se calcula sobre una copia reducida a 200 px de ancho y cada
+// 700 ms, no en cada frame: ~30 000 píxeles en vez de ~900 000 (1280x720) y
+// sin frenar el vídeo. drawImage lee el frame original, sin los filtros CSS.
 function computeHist() {
   if (!_videoOn || !view.naturalWidth) return null;
   const w = 200, h = Math.max(1, Math.round(200 * view.naturalHeight / view.naturalWidth));
   hcv.width = w; hcv.height = h;
   hctx.drawImage(view, 0, 0, w, h);
   const d = hctx.getImageData(0, 0, w, h).data, bins = new Uint32Array(256);
+  // Luminancia con enteros (0,30·R + 0,59·G + 0,11·B escalado por 256): más
+  // rápido que con decimales.
   for (let i = 0; i < d.length; i += 4) bins[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
   return { bins, total: w * h };
 }
@@ -492,6 +511,9 @@ function drawHist() {
   hg.fillRect(+$("vBlack").value * W, 0, 1, H);
   hg.fillRect(+$("vWhite").value * W - 1, 0, 1, H);
 }
+// Auto-estirado: el negro en el percentil 0,5 % y el blanco en el 99,95 %, así
+// unos pocos píxeles saturados (estrellas brillantes, píxeles calientes) no
+// impiden estirar el fondo del cielo.
 function autoStretch() {
   if (!_hist) return;
   const b = percentile(_hist, 0.005), w = Math.max(percentile(_hist, 0.9995), b + 0.02);
@@ -559,6 +581,8 @@ function camRow(name, info) {
   }
   return row;
 }
+// Solo se reconstruye una fila si cambian sus límites u opciones; si no, se
+// actualiza el valor. Y nunca el control que el usuario está tocando.
 function renderCamProps(props) {
   const c = $("camProps");
   const names = Object.keys(props || {}).filter(n => !n.startsWith("resolution_"))
@@ -909,6 +933,8 @@ function applyStatus(s) {
 
 // ---------------------------------------------------- canal de eventos (SSE)
 // Un único canal empuja estado, log y grabaciones; sustituye a los sondeos.
+// EventSource reconecta solo si se corta; al reconectar el servidor vuelve a
+// mandar todo el log, por eso se vacía en onopen.
 async function connectEvents() {
   try { await api("GET", "/api/camera/capture"); } catch (e) { if (/Token/.test(e.message)) return; }
   const es = new EventSource("/api/events");
