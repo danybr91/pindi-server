@@ -166,6 +166,7 @@ details.grp .gcount { color:var(--dim); }
 .prop-head .pre { padding:0 6px; font-size:10px; opacity:.55; }
 .prop-head .pre.active { opacity:1; }
 .elems.live { grid-template-columns:1fr auto 90px auto; }
+#camPinned .prop { margin:0 0 6px; }
 .elems .live-exp { padding:0 6px; font-size:11px; opacity:.55; }
 .elems .live-exp.active { opacity:1; }
 

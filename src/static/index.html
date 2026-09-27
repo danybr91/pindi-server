@@ -98,6 +98,14 @@
         </div>
       </details>
 
+      <details class="group" data-key="cam-pinned" id="camPinnedGroup" open hidden>
+        <summary>Controles del driver</summary>
+        <div class="group-body">
+          <div id="camPinned"></div>
+          <div class="msg">Se fijan y se quitan con &#128204; en la pestaña INDI.</div>
+        </div>
+      </details>
+
       <details class="group" data-key="cam-image" open>
         <summary>Imagen</summary>
         <div class="group-body">
@@ -207,7 +215,8 @@
         <div class="msg" id="dynPresetHint" hidden>«vídeo» y «captura» guardan los valores actuales de
           la propiedad en el perfil de la cámara: se aplican al arrancar el video o antes de cada
           instantánea. &#9728; marca el control del driver que cambia la exposición en vivo (el
-          exposímetro lo usa sin reiniciar el vídeo). Otro clic los quita.</div>
+          deslizador de exposición lo usa sin reiniciar el vídeo). &#128204; fija la propiedad en
+          la pestaña Cámara. Otro clic los quita.</div>
       </div>
       <div id="dynBody"></div>
       <div class="msg" id="dynEmpty" style="padding:0 14px" hidden>Sin propiedades.</div>

@@ -623,8 +623,7 @@ def api_camera_presets():
         ``{"stream": {prop: {elem: valor}}, "snapshot": {...},
         "app_managed": [...]}``; las de ``app_managed`` no pueden ir en un perfil.
     """
-    return _json_ok(dict(cam.presets(), app_managed=sorted(camera.APP_MANAGED),
-                         live_exposure=cam.live_exposure()))
+    return _json_ok(_camera_profile(cam.presets()))
 
 
 @app.route("/api/camera/presets", methods=["PUT"])
@@ -651,8 +650,33 @@ def api_camera_presets_set():
         presets = cam.set_presets(payload)
     except camera.CameraError as exc:
         return _json_err(str(exc))
-    return _json_ok(dict(presets, app_managed=sorted(camera.APP_MANAGED),
-                         live_exposure=cam.live_exposure()))
+    return _json_ok(_camera_profile(presets))
+
+
+def _camera_profile(presets):
+    """Perfiles más lo que la pestaña INDI necesita para marcar cada propiedad."""
+    return dict(presets, app_managed=sorted(camera.APP_MANAGED),
+                live_exposure=cam.live_exposure(), pinned=cam.pinned())
+
+
+@app.route("/api/camera/pinned", methods=["PUT"])
+def api_camera_pinned():
+    """Guarda las propiedades del driver fijadas en la pestaña Cámara.
+
+    Body JSON
+    ---------
+    props : list[str]
+        Nombres de propiedad, en el orden en que se muestran.
+
+    Returns
+    -------
+    JSON
+        La lista guardada.
+    """
+    try:
+        return _json_ok(cam.set_pinned((request.get_json(silent=True) or {}).get("props")))
+    except camera.CameraError as exc:
+        return _json_err(str(exc))
 
 
 @app.route("/api/camera/live-exposure", methods=["PUT"])

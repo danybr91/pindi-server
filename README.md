@@ -138,7 +138,9 @@ apila los mejores frames en el ordenador con
 [AutoStakkert!](https://www.autostakkert.com/).
 
 Si un driver necesita ajustes propios para el vídeo o las capturas, se guardan
-en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md).
+en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md). Los
+ajustes del driver que uses a menudo se fijan con 📌 en la pestaña INDI y
+aparecen en la pestaña Cámara («Controles del driver»).
 
 **Exposición sin cortes.** La exposición de vídeo estándar de INDI solo la leen
 los drivers al arrancar el vídeo, así que cambiarla lo corta (0,6-2 s según la

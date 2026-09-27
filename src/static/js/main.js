@@ -5,6 +5,7 @@ import * as video from "./video.js";
 import * as camera from "./camera.js";
 import * as telescope from "./telescope.js";
 import * as indi from "./indi.js";
+import * as pinned from "./pinned.js";
 import { appendLog, clearLog, scrollLog } from "./log.js";
 
 // ======================================================= estado y constantes
@@ -28,6 +29,7 @@ function showTab(name) {
   if (name !== "telescope") telescope.telStopMove();
   if (name === "indi") indi.loadDyn();
   if (name === "telescope") telescope.activate();
+  if (name === "camera") pinned.refresh();
 }
 
 // ---- modo nocturno ----

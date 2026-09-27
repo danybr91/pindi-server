@@ -154,6 +154,14 @@ def main():
     assert {"/static/js/viewer.js", "/static/js/frames.js", "/static/js/stack.js"} <= seen, seen
     print("OK: /ver y sus módulos (%d archivos)" % len(seen))
 
+    # propiedades fijadas en la pestaña Cámara (📌): por dispositivo, sin repetidos
+    r = client.put("/api/camera/pinned", json={"props": ["MENU002", "CCD_GAIN", "MENU002"]})
+    assert r.status_code == 200 and r.get_json()["data"] == ["MENU002", "CCD_GAIN"], r.get_json()
+    assert client.get("/api/camera/presets").get_json()["data"]["pinned"] == ["MENU002", "CCD_GAIN"]
+    assert client.put("/api/camera/pinned", json={"props": "MENU002"}).status_code == 400
+    assert client.put("/api/camera/pinned", json={"props": []}).get_json()["data"] == []
+    print("OK: /api/camera/pinned")
+
     # espectadores: recuento por id de página y ficha del objeto del goto
     d = client.get("/api/viewer?id=a").get_json()["data"]
     assert d == {"streaming": False, "target": None}, d

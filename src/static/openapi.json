@@ -177,6 +177,16 @@
         "responses": {"200": {"description": "{streaming: bool, target: obj|null}"}}
       }
     },
+    "/api/camera/pinned": {
+      "put": {
+        "summary": "Propiedades fijadas en la pestaña Cámara",
+        "description": "Accesos directos a propiedades del driver (📌 en la pestaña INDI), por dispositivo. GET /api/camera/presets devuelve la lista en 'pinned'.",
+        "tags": ["Cámara"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+          "props": {"type": "array", "items": {"type": "string"}}}}}}},
+        "responses": {"200": {"description": "Lista guardada"}, "400": {"description": "No es una lista de nombres"}}
+      }
+    },
     "/api/camera/live-exposure": {
       "put": {
         "summary": "Control de exposición en vivo",

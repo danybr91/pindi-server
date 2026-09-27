@@ -46,7 +46,8 @@ Exposición en vivo (probado en la Raspberry Pi con una webcam UVC):
 - El control es `Image Adjustments` → `Exposure Time, Absolute` (unidades V4L2
   de 100 µs, rango 1–5000). Márcalo con ☀ y el deslizador de exposición la
   cambia sin cortar el vídeo (mayor hueco entre frames 0,18 s).
-- Solo tiene efecto con `MENU002` (Auto Exposure) en **Manual Mode**. El perfil
+- Solo tiene efecto con `MENU002` (Auto Exposure) en **Manual Mode** (fíjala con
+  📌 para tenerla en la pestaña Cámara). El perfil
   de vídeo de abajo la pone en *Aperture Priority Mode* en cada arranque del
   vídeo: para usar la exposición en vivo, cambia ese elemento del perfil a
   Manual Mode.

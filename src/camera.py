@@ -1444,6 +1444,30 @@ class CameraController:
         self.indi.set_number(self.device, CCD_STREAM_FRAME, values)
         return values
 
+    # ------------------------------------------- propiedades fijadas
+
+    def pinned(self):
+        """Propiedades del driver que el usuario fija en la pestaña Cámara.
+
+        Accesos directos a ajustes propios del driver que se usan a menudo
+        (p. ej. el modo de exposición automática de una webcam). La app no
+        conoce ninguno: el usuario los elige con 📌 en la pestaña INDI.
+        """
+        return list(self._saved().get("pinned") or [])
+
+    def set_pinned(self, names):
+        """Guarda la lista (ordenada) de propiedades fijadas.
+
+        Raises
+        ------
+        CameraError
+            Si no es una lista de nombres.
+        """
+        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+            raise CameraError("Se espera una lista de nombres de propiedad")
+        self._save(pinned=list(dict.fromkeys(names)))  # sin repetidos, en el orden dado
+        return self.pinned()
+
     # ---------------------------------------------- exposición en vivo
 
     def live_exposure(self):
