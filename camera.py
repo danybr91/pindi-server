@@ -680,7 +680,7 @@ class CameraController:
                 self._watchdog_restarts = 0
                 continue
             now = time.time()
-            if self.last_frame_time:
+            if self.last_frame_time > self._stream_since:
                 stale = now - self.last_frame_time > STREAM_STALL_TIMEOUT
             else:
                 stale = now - self._stream_since > 8.0
