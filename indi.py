@@ -639,6 +639,7 @@ class INDIClient:
         self._cond = threading.Condition(self._lock)
         self.devices = {}
         self.messages = {}
+        self.version = 0
 
         self.connected = False
         self.last_error = ""
@@ -919,6 +920,8 @@ class INDIClient:
                     elem.attrs.update(child["attrs"])
                     if value != old_value:
                         logger.debug("[%s] %s.%s: %r → %r", device, name, cname, old_value, value)
+            if kind != "blob":
+                self.version += 1
             self._cond.notify_all()
         for listener in self._property_listeners:
             try:
@@ -985,6 +988,7 @@ class INDIClient:
                 self.devices.pop(device, None)
             else:
                 dev.pop(name, None)
+            self.version += 1
             self._cond.notify_all()
 
     def _handle_driver_message(self, attrs):
@@ -1000,8 +1004,10 @@ class INDIClient:
         """
         device = attrs.get("device", "")
         text = attrs.get("message", "")
-        with self._lock:
+        with self._cond:
             self.messages[device] = text
+            self.version += 1
+            self._cond.notify_all()
         logger.debug("INDI[%s]: %s", device or "*", text)
         for listener in self._message_listeners:
             try:
@@ -1061,6 +1067,25 @@ class INDIClient:
         """
         with self._lock:
             return dict(self.devices.get(device, {}))
+
+    def wait_change(self, version, timeout):
+        """Espera a que cambie algo (propiedad no-BLOB o mensaje) tras ``version``.
+
+        Parameters
+        ----------
+        version : int
+            Último ``self.version`` conocido por el llamante.
+        timeout : float
+            Espera máxima en segundos.
+
+        Returns
+        -------
+        int
+            El ``version`` actual (igual al recibido si expiró el timeout).
+        """
+        with self._cond:
+            self._cond.wait_for(lambda: self.version != version, timeout)
+            return self.version
 
     def list_devices(self):
         """Lista todos los dispositivos conocidos.

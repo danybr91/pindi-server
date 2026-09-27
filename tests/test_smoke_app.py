@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["INDI_HOST"] = "127.0.0.1"
 os.environ["INDI_PORT"] = "1"
 import tempfile  # noqa: E402
+os.environ["PISERVER_DATA_DIR"] = tempfile.mkdtemp()
 os.environ["PISERVER_RECORDINGS_DIR"] = tempfile.mkdtemp()
 
 
@@ -99,6 +100,15 @@ def main():
     assert r.status_code == 200 and r.get_json()["data"]["state"] == "idle"
     assert client.post("/api/camera/snapshot", json={}).status_code == 400
     print("OK: captura (estado y error sin cámara)")
+
+    # canal de eventos: el primer evento es el estado completo
+    resp = client.get("/api/events", buffered=False)
+    first = next(iter(resp.response))
+    first = first.decode() if isinstance(first, bytes) else first
+    assert first.startswith("event: status\ndata: {"), first[:60]
+    assert '"telescope"' in first and '"devices"' in first
+    resp.close()
+    print("OK: /api/events")
 
     app.indi.stop()
     print("SMOKE OK")

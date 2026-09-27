@@ -24,6 +24,13 @@ Todos los endpoints devuelven JSON con la estructura:
 - ``/stream/mjpeg``: streaming MJPEG continuo (multipart/x-mixed-replace).
 - ``/stream/frame``: último frame como JPEG individual (polling).
 
+**Eventos:**
+
+``/api/events`` es un canal Server-Sent Events: el servidor empuja el
+estado completo (``status``), las líneas de log nuevas (``log``) y la lista
+de grabaciones (``recordings``) cuando cambian. La web lo usa en lugar de
+consultar varios endpoints periódicamente.
+
 **Ejecución:**
 
 En producción se usa Waitress (WSGI server). En desarrollo, el servidor
@@ -34,6 +41,7 @@ de Flask. Para señales SIGTERM en Docker, el PID 1 debe capturarlas
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 
+import json
 import logging
 import os
 import signal
@@ -339,6 +347,10 @@ def api_devices_available():
         ``{"cameras": [...], "telescopes": [...], "other": [...],
           "active_camera": str, "active_telescope": str}``
     """
+    return _json_ok(_available_devices())
+
+
+def _available_devices():
     cameras = []
     telescopes = []
     other = []
@@ -350,13 +362,13 @@ def api_devices_available():
             telescopes.append(name)
         else:
             other.append(name)
-    return _json_ok({
+    return {
         "cameras": cameras,
         "telescopes": telescopes,
         "other": other,
         "active_camera": cam.device,
         "active_telescope": tel.device,
-    })
+    }
 
 
 @app.route("/api/camera/device", methods=["POST"])
@@ -1041,6 +1053,62 @@ def api_logs_raw():
 
 # ------------------------------------------------------------------ estado
 
+def _status():
+    return {
+        "indi_connected": indi.connected,
+        "camera": {**cam.status(), **cam.settings()},
+        "telescope": tel.status(),
+        "recording": rec.status(),
+        "devices": _available_devices(),
+    }
+
+
+@app.route("/api/events")
+def api_events():
+    """Canal Server-Sent Events con el estado, el log y las grabaciones.
+
+    Eventos:
+
+    - ``status``: mismo contenido que ``/api/status``. Se envía al
+      conectar, en cuanto cambia una propiedad INDI y al menos cada segundo.
+    - ``log``: ``{"lines": [...]}`` con las líneas nuevas del log.
+    - ``recordings``: ``{"files": [...]}`` cuando cambia la lista.
+
+    Ocupa un hilo del servidor mientras el navegador lo mantiene abierto.
+    """
+    def gen():
+        version = -1
+        log_seq = 0
+        last_status = last_files = None
+        next_files = 0.0
+        keepalive = time.monotonic()
+        while True:
+            data = json.dumps(_status(), sort_keys=True)
+            if data != last_status:
+                last_status = data
+                yield "event: status\ndata: %s\n\n" % data
+            log_seq, lines = log.lines_since(log_seq)
+            if lines:
+                yield "event: log\ndata: %s\n\n" % json.dumps({"lines": lines})
+            now = time.monotonic()
+            if now >= next_files:
+                next_files = now + 3.0
+                files = json.dumps(rec.list_recordings())
+                if files != last_files:
+                    last_files = files
+                    yield "event: recordings\ndata: {\"files\": %s}\n\n" % files
+            if now - keepalive > 15:
+                keepalive = now
+                yield ": keepalive\n\n"
+            new_version = indi.wait_change(version, timeout=1.0)
+            if new_version != version:
+                version = new_version
+                time.sleep(0.2)
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 @app.route("/api/status")
 def api_status():
     """Devuelve el estado completo del sistema (cámara + telescopio + grabación).
@@ -1050,13 +1118,7 @@ def api_status():
     JSON
         ``{"indi_connected": bool, "camera": {...}, "telescope": {...}, "recording": {...}}``
     """
-    data = {
-        "indi_connected": indi.connected,
-        "camera": {**cam.status(), **cam.settings()},
-        "telescope": tel.status(),
-        "recording": rec.status(),
-    }
-    return _json_ok(data)
+    return _json_ok(_status())
 
 
 # -------------------------------------------------------------------- raíz
@@ -1093,7 +1155,7 @@ if __name__ == "__main__":
             app,
             host=config.HOST,
             port=config.PORT,
-            threads=4,
+            threads=config.WEB_THREADS,
         )
         logger.info("Arrancando waitress en %s:%s", config.HOST, config.PORT)
         server.run()

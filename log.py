@@ -94,6 +94,7 @@ class _MemoryHandler(logging.Handler):
         self._max_bytes = max_bytes
         self._lines = collections.deque()
         self._size = 0
+        self._seq = 0
         self._lock = threading.Lock()
 
     def emit(self, record):
@@ -122,10 +123,11 @@ class _MemoryHandler(logging.Handler):
         try:
             line = self.format(record) + "\n"
             with self._lock:
-                self._lines.append(line)
+                self._seq += 1
+                self._lines.append((self._seq, line))
                 self._size += len(line.encode("utf-8", errors="replace"))
                 while self._size > self._max_bytes and self._lines:
-                    old = self._lines.popleft()
+                    _, old = self._lines.popleft()
                     self._size -= len(old.encode("utf-8", errors="replace"))
         except Exception:
             pass
@@ -152,7 +154,23 @@ class _MemoryHandler(logging.Handler):
         """
         with self._lock:
             lines = list(self._lines)
-        return "".join(lines[-n:])
+        return "".join(line for _, line in lines[-n:])
+
+    def lines_since(self, seq, n=500):
+        """Líneas posteriores al número de secuencia ``seq``.
+
+        Returns
+        -------
+        tuple[int, list[str]]
+            Último número de secuencia y las (como mucho ``n``) líneas nuevas.
+        """
+        new = []
+        with self._lock:
+            for s, line in reversed(self._lines):
+                if s <= seq or len(new) >= n:
+                    break
+                new.append(line)
+            return self._seq, new[::-1]
 
     def clear(self):
         """Vacía el buffer de logs.
@@ -303,6 +321,11 @@ def read_tail(lines=500):
     '...'
     """
     return _memory_handler.get_lines(lines)
+
+
+def lines_since(seq, n=500):
+    """Líneas del buffer posteriores a ``seq`` (ver ``_MemoryHandler.lines_since``)."""
+    return _memory_handler.lines_since(seq, n)
 
 
 def clear_buffer():

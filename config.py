@@ -84,6 +84,10 @@ PORT = int(_env("PISERVER_PORT", default="8080"))
 Se puede cambiar con: ``PISERVER_PORT=9090 python3 app.py``
 """
 
+WEB_THREADS = int(_env("PISERVER_WEB_THREADS", default="12"))
+"""int: Hilos de waitress. Cada navegador abierto ocupa 2 de forma
+continua (canal de eventos + petición de frame en espera)."""
+
 DATA_DIR = _env("PISERVER_DATA_DIR", default="data")
 """str: Directorio de datos persistentes (``settings.json`` con los
 ajustes elegidos por el usuario: dispositivos, exposiciones, gain...)."""
