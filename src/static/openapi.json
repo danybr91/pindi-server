@@ -168,6 +168,17 @@
         "responses": {"200": {"description": "{results: [...], site: bool}"}}
       }
     },
+    "/api/camera/roi": {
+      "post": {
+        "summary": "Recortar el stream (ROI)",
+        "description": "CCD_STREAM_FRAME. Rectángulo en fracciones (0-1) del frame que se ve ahora; sin campos, sensor completo. Solo si el driver lo respeta.",
+        "tags": ["Cámara"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+          "x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}}},
+          "example": {"x": 0.25, "y": 0.25, "width": 0.5, "height": 0.5}}}},
+        "responses": {"200": {"description": "Valores enviados al driver (píxeles)"}, "400": {"description": "Error"}}
+      }
+    },
     "/api/camera/presets": {
       "get": {
         "summary": "Perfiles de propiedades INDI de la cámara activa",
@@ -373,6 +384,10 @@
       "post": {
         "summary": "Iniciar grabación AVI",
         "tags": ["Grabación"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+          "duration": {"type": "number", "description": "Segundos; se para sola"},
+          "label": {"type": "string", "description": "Objeto, para el nombre del archivo"}}},
+          "example": {"duration": 90, "label": "Júpiter"}}}},
         "responses": {"200": {"description": "Grabando"}, "400": {"description": "Error"}}
       }
     },
@@ -381,6 +396,15 @@
         "summary": "Detener grabación",
         "tags": ["Grabación"],
         "responses": {"200": {"description": "Guardado"}, "409": {"description": "No hay grabación"}}
+      }
+    },
+    "/recordings.zip": {
+      "get": {
+        "summary": "Descargar grabaciones en un ZIP",
+        "tags": ["Grabación"],
+        "parameters": [{"name": "name", "in": "query", "required": false, "schema": {"type": "array", "items": {"type": "string"}},
+          "style": "form", "explode": true, "description": "Archivos a incluir (sin ninguno, todos)"}],
+        "responses": {"200": {"description": "ZIP"}, "404": {"description": "Nada que descargar"}}
       }
     },
     "/api/recordings": {

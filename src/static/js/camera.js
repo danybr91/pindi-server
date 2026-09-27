@@ -1,5 +1,5 @@
 // Pestaña Cámara: conexión, ajustes construidos desde INDI, capturas y grabación.
-import { $, api, act, deb, fillSelect, fmtBytes, fmtDur, setBadge } from "./util.js";
+import { $, api, act, deb, fillSelect, fmtBytes, fmtDur, setBadge, store } from "./util.js";
 
 let _cam = null;
 
@@ -80,7 +80,13 @@ function renderCamProps(props) {
 }
 
 // ---------------------------------------------------------------- grabación
-$("recStart").onclick = act(async () => { await api("POST", "/api/record/start"); }, $("recDur"));
+// Duración fija y nombre del objeto: en planetaria se graban tandas de
+// 60-90 s por objeto (Júpiter_20260927_2130.avi) para apilarlas después.
+$("recStart").onclick = act(async () => {
+  await api("POST", "/api/record/start", { duration: +$("recLimit").value || null, label: $("recLabel").value.trim() });
+}, $("recDur"));
+$("recLimit").value = store.get("recLimit", "");
+$("recLimit").onchange = () => store.set("recLimit", $("recLimit").value);
 $("recStop").onclick = act(async () => {
   const info = await api("POST", "/api/record/stop");
   $("recDur").textContent = "Guardado: " + fmtDur(info.duration) + " · " + info.frames + " frames";
@@ -169,7 +175,9 @@ export function update(s) {
   $("recStart").disabled = !!rec.recording || !cam.connected;
   $("recStop").disabled = !rec.recording;
   setBadge($("bRec"), rec.recording ? "off" : "", rec.recording ? "● Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
-  if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + " · " + rec.frames + " frames" + (rec.fps ? " · " + rec.fps + " fps" : "");
+  if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + (rec.limit ? " / " + fmtDur(rec.limit) : "") +
+    " · " + rec.frames + " frames" + (rec.fps ? " · " + rec.fps + " fps" : "");
+  $("recLimit").disabled = !!rec.recording;
 
   // Punto de estado en la pestaña: se ve desde cualquier otra pestaña.
   return !cam.connected ? "" : rec.recording || exposing ? "Busy" : "Ok";

@@ -1,5 +1,5 @@
 // Vídeo en vivo, zoom/retícula/pantalla completa, filtros de vista e histograma.
-import { $, sleep, store } from "./util.js";
+import { $, api, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ vídeo
 // Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
@@ -67,6 +67,9 @@ export function update(cam) {
   $("info").textContent = info.join(" · ");
   $("info").style.display = info.length ? "" : "none";
   $("drvMsg").textContent = cam.connected ? (cam.message || "") : "";
+  const sf = cam.stream_frame;
+  $("tRoiReset").hidden = !(sf && (sf.width < sf.max_width || sf.height < sf.max_height));
+  $("tRoi").hidden = !sf;
 }
 
 // --------------------------------------------------- zoom / retícula / pantalla
@@ -87,7 +90,8 @@ stage.addEventListener("wheel", e => {
 }, { passive: false });
 let _drag = null;
 stage.addEventListener("pointerdown", e => {
-  if (zoom <= 1 || e.target.closest("#tools")) return;
+  if (stage.classList.contains("roi")) return roiStart(e);
+  if (zoom <= 1 || e.target.closest("#tools, #focusOvl")) return;
   _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
 });
 stage.addEventListener("pointermove", e => { if (_drag) { panX = e.clientX - _drag.x; panY = e.clientY - _drag.y; applyZoom(); } });
@@ -100,6 +104,45 @@ $("tHisto").onclick = () => setStageClass("histo", $("tHisto"), "histo", !stage.
 setStageClass("reticle", $("tReticle"), "reticle", store.get("reticle", false));
 setStageClass("histo", $("tHisto"), "histo", store.get("histo", true));
 $("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {});
+
+// ------------------------------------------------------------ recorte (ROI)
+// Se arrastra un rectángulo sobre la imagen y el servidor recorta el stream
+// del driver (CCD_STREAM_FRAME): menos datos por frame y, según la cámara,
+// más fps. Se manda en fracciones del frame visible; el servidor lo pasa a
+// píxeles del sensor.
+let _roi = null;
+function imageRect() {
+  // Zona que ocupa la imagen dentro del <img> (object-fit: contain), ya con el zoom.
+  const r = view.getBoundingClientRect(), s = Math.min(r.width / view.naturalWidth, r.height / view.naturalHeight);
+  const w = view.naturalWidth * s, h = view.naturalHeight * s;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+}
+function roiStart(e) {
+  if (e.target.closest("#tools, #focusOvl") || !view.naturalWidth) return;
+  _roi = { x: e.clientX, y: e.clientY };
+  try { stage.setPointerCapture(e.pointerId); } catch (err) {}  // seguir el arrastre fuera del vídeo
+  roiDraw(e);
+  $("roiBox").style.display = "block";
+}
+function roiDraw(e) {
+  const s = stage.getBoundingClientRect(), b = $("roiBox").style;
+  b.left = Math.min(_roi.x, e.clientX) - s.left + "px"; b.top = Math.min(_roi.y, e.clientY) - s.top + "px";
+  b.width = Math.abs(e.clientX - _roi.x) + "px"; b.height = Math.abs(e.clientY - _roi.y) + "px";
+}
+stage.addEventListener("pointermove", e => { if (_roi) roiDraw(e); });
+stage.addEventListener("pointerup", e => {
+  if (!_roi) return;
+  const img = imageRect();
+  const x0 = (Math.min(_roi.x, e.clientX) - img.left) / img.width, y0 = (Math.min(_roi.y, e.clientY) - img.top) / img.height;
+  const w = Math.abs(e.clientX - _roi.x) / img.width, h = Math.abs(e.clientY - _roi.y) / img.height;
+  _roi = null; $("roiBox").style.display = "none"; setRoiMode(false);
+  if (w < 0.02 || h < 0.02) return;  // un clic sin arrastrar: nada
+  zoom = 1; applyZoom();
+  api("POST", "/api/camera/roi", { x: x0, y: y0, width: w, height: h }).catch(err => alert("Recorte: " + err.message));
+});
+function setRoiMode(on) { stage.classList.toggle("roi", on); $("tRoi").classList.toggle("active", on); }
+$("tRoi").onclick = () => setRoiMode(!stage.classList.contains("roi"));
+$("tRoiReset").onclick = () => api("POST", "/api/camera/roi", {}).catch(err => alert("Recorte: " + err.message));
 
 // ------------------------------------------------------- filtros de vista
 // Niveles (negro/blanco) y gamma con un filtro SVG; brillo/contraste/saturación
@@ -144,12 +187,20 @@ function computeHist() {
   if (!_videoOn || !view.naturalWidth) return null;
   const w = 200, h = Math.max(1, Math.round(200 * view.naturalHeight / view.naturalWidth));
   hcv.width = w; hcv.height = h;
+  // Sin suavizado: cada muestra es un píxel real. Promediando, un planeta
+  // quemado de pocos píxeles se diluiría y no se vería saturado.
+  hctx.imageSmoothingEnabled = false;
   hctx.drawImage(view, 0, 0, w, h);
   const d = hctx.getImageData(0, 0, w, h).data, bins = new Uint32Array(256);
+  let saturated = 0;
   // Luminancia con enteros (0,30·R + 0,59·G + 0,11·B escalado por 256): más
-  // rápido que con decimales.
-  for (let i = 0; i < d.length; i += 4) bins[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
-  return { bins, total: w * h };
+  // rápido que con decimales. Saturado: algún canal a tope (>= 250, el JPEG
+  // no deja siempre el 255 exacto); ahí se pierde el detalle.
+  for (let i = 0; i < d.length; i += 4) {
+    bins[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+    if (d[i] >= 250 || d[i + 1] >= 250 || d[i + 2] >= 250) saturated++;
+  }
+  return { bins, total: w * h, saturated };
 }
 function percentile(hist, p) {
   let acc = 0; const target = hist.total * p;
@@ -169,7 +220,53 @@ function drawHist() {
   hg.fillStyle = "#ff4d4d";
   hg.fillRect(+$("vBlack").value * W, 0, 1, H);
   hg.fillRect(+$("vWhite").value * W - 1, 0, 1, H);
+  // Aviso de saturación: con píxeles quemados hay que bajar exposición o gain.
+  const pct = _hist.saturated * 100 / _hist.total;
+  hg.font = "11px ui-monospace, monospace";
+  hg.fillStyle = pct > 0 ? "#ff4d4d" : "#9fc6ff";
+  hg.fillText(pct > 0 ? "saturado " + (pct < 0.1 ? "<0,1" : pct.toFixed(1)) + " %" : "sin saturar", 4, 12);
 }
+
+// --------------------------------------------------------------- enfoque
+// Nitidez del centro de la imagen a resolución completa (256×256 px): media
+// del cuadrado del gradiente (Tenengrad) dividida por el brillo medio, para que
+// un cambio de brillo no parezca un cambio de enfoque. Solo tiene sentido
+// comparado: se enfoca buscando el máximo, que se muestra como referencia.
+const fcv = document.createElement("canvas"), fctx = fcv.getContext("2d", { willReadFrequently: true });
+let _bestFocus = 0;
+function focusMetric() {
+  if (!_videoOn || !view.naturalWidth) return null;
+  const s = Math.min(256, view.naturalWidth, view.naturalHeight);
+  fcv.width = fcv.height = s;
+  fctx.drawImage(view, (view.naturalWidth - s) / 2, (view.naturalHeight - s) / 2, s, s, 0, 0, s, s);
+  const d = fctx.getImageData(0, 0, s, s).data, lum = new Float32Array(s * s);
+  let sum = 0;
+  for (let i = 0, p = 0; p < lum.length; i += 4, p++) { lum[p] = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; sum += lum[p]; }
+  let g = 0;
+  for (let y = 1; y < s - 1; y++) for (let x = 1; x < s - 1; x++) {
+    const p = y * s + x, gx = lum[p + 1] - lum[p - 1], gy = lum[p + s] - lum[p - s];
+    g += gx * gx + gy * gy;
+  }
+  return g / ((s - 2) * (s - 2)) / (sum / lum.length + 1);
+}
+function updateFocus() {
+  const v = focusMetric();
+  if (v == null) { $("focusOvl").textContent = "Enfoque: sin imagen"; return; }
+  _bestFocus = Math.max(_bestFocus, v);
+  const pct = _bestFocus ? v / _bestFocus : 0;
+  $("focusVal").textContent = v.toFixed(1);
+  $("focusBest").textContent = _bestFocus.toFixed(1);
+  $("focusBar").style.width = (pct * 100).toFixed(0) + "%";
+  $("focusBar").style.background = pct > 0.95 ? "var(--ok)" : pct > 0.8 ? "var(--warn)" : "var(--bad)";
+}
+let _focusTimer = null;
+function setFocus(on) {
+  stage.classList.toggle("focus", on); $("tFocus").classList.toggle("active", on);
+  clearInterval(_focusTimer); _focusTimer = on ? setInterval(updateFocus, 300) : null;
+  _bestFocus = 0;
+}
+$("tFocus").onclick = () => setFocus(!stage.classList.contains("focus"));
+$("focusReset").onclick = () => { _bestFocus = 0; };
 // Auto-estirado: el negro en el percentil 0,5 % y el blanco en el 99,95 %, así
 // unos pocos píxeles saturados (estrellas brillantes, píxeles calientes) no
 // impiden estirar el fondo del cielo.

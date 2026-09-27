@@ -250,6 +250,25 @@ def main():
     assert v4l.props["CCD_EXPOSURE"].value("CCD_EXPOSURE_VALUE") == 0.1, "CCD_EXPOSURE no se restaura"
     print("OK: la instantánea restaura las propiedades que cambió el driver")
 
+    # --- recorte del stream (ROI) con CCD_STREAM_FRAME ---------------------------
+    roi = FakeINDI()
+    roi.props["CCD_STREAM_FRAME"] = _prop("CCD_STREAM_FRAME", "number",
+                                          {"X": 0.0, "Y": 0.0, "WIDTH": 1280.0, "HEIGHT": 720.0})
+    roi.props["CCD_INFO"] = _prop("CCD_INFO", "number", {"CCD_MAX_X": 1280.0, "CCD_MAX_Y": 720.0})
+    cam4 = CameraController(roi, device=DEV)
+    v = cam4.set_stream_roi(0.25, 0.5, 0.5, 0.25)
+    assert v == {"X": 320, "Y": 360, "WIDTH": 640, "HEIGHT": 180}, v
+    v = cam4.set_stream_roi(0.5, 0.0, 0.5, 1.0)  # relativo a lo que se ve ahora (el recorte)
+    assert v == {"X": 640, "Y": 360, "WIDTH": 320, "HEIGHT": 180}, v
+    v = cam4.set_stream_roi()
+    assert v == {"X": 0, "Y": 0, "WIDTH": 1280.0, "HEIGHT": 720.0}, v
+    try:
+        CameraController(FakeINDI(), device=DEV).set_stream_roi(0.1, 0.1, 0.5, 0.5)
+        raise AssertionError("sin CCD_STREAM_FRAME debe fallar")
+    except CameraError:
+        pass
+    print("OK: recorte del stream (CCD_STREAM_FRAME)")
+
     # --- detección por la interfaz del driver, no por el nombre ------------------
     from camera import has_camera_props
     info = _prop("DRIVER_INFO", "text", {"DRIVER_INTERFACE": "2"})

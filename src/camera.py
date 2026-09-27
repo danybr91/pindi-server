@@ -172,6 +172,12 @@ CCD_BINNING = "CCD_BINNING"
 CCD_FRAME = "CCD_FRAME"
 """str: Propiedad de región de interés (WIDTH/HEIGHT)."""
 
+CCD_STREAM_FRAME = "CCD_STREAM_FRAME"
+"""str: Región del sensor que se envía en el streaming (X, Y, WIDTH, HEIGHT)."""
+
+CCD_INFO = "CCD_INFO"
+"""str: Información del sensor (``CCD_MAX_X``/``CCD_MAX_Y``: tamaño completo)."""
+
 CCD_FRAME_TYPE = "CCD_FRAME_TYPE"
 """str: Propiedad de tipo de frame (LIGHT, DARK, FLAT, BIAS)."""
 
@@ -565,6 +571,7 @@ class CameraController:
             - ``sensor_temperature``: float o None, temperatura actual.
             - ``message``: str, último mensaje del driver.
             - ``capture``: dict, estado de la captura (``capture_status()``).
+            - ``stream_frame``: dict o None, recorte del stream (``stream_frame()``).
             - ``last_error``: str, último error.
 
         Examples
@@ -585,6 +592,7 @@ class CameraController:
             "sensor_temperature": self._sensor_temperature(),
             "message": self.indi.messages.get(self.device, ""),
             "capture": self.capture_status(),
+            "stream_frame": self.stream_frame() if self.connected else None,
             "last_error": self.last_error,
         }
 
@@ -1367,6 +1375,58 @@ class CameraController:
         if not values:
             raise CameraError("CCD_FRAME no tiene WIDTH/HEIGHT")
         self.indi.set_number(self.device, CCD_FRAME, values)
+
+    def stream_frame(self):
+        """Recorte actual del stream y tamaño del sensor, o None si no hay ROI.
+
+        Returns
+        -------
+        dict or None
+            ``x``, ``y``, ``width``, ``height`` y ``max_width``/``max_height``.
+        """
+        prop = self.indi.get_property(self.device, CCD_STREAM_FRAME)
+        if prop is None or any(prop.value(n) is None for n in ("X", "Y", "WIDTH", "HEIGHT")):
+            return None
+        info = self.indi.get_property(self.device, CCD_INFO)
+        max_w = info.value("CCD_MAX_X") if info is not None else None
+        max_h = info.value("CCD_MAX_Y") if info is not None else None
+        # Sin CCD_INFO, el máximo que anuncia el propio elemento.
+        max_w = max_w or float(prop.get("WIDTH").attrs.get("max", 0)) or prop.value("WIDTH")
+        max_h = max_h or float(prop.get("HEIGHT").attrs.get("max", 0)) or prop.value("HEIGHT")
+        return {"x": prop.value("X"), "y": prop.value("Y"), "width": prop.value("WIDTH"),
+                "height": prop.value("HEIGHT"), "max_width": max_w, "max_height": max_h}
+
+    def set_stream_roi(self, fx=0.0, fy=0.0, fw=1.0, fh=1.0):
+        """Recorta el stream a una parte de lo que se ve ahora (ROI).
+
+        En planetaria el objeto ocupa una parte pequeña del sensor: enviar
+        solo ese trozo reduce lo que viaja por INDI y, en muchas cámaras, sube
+        los fps. Se usa ``CCD_STREAM_FRAME`` (estándar); cada driver decide si
+        lo respeta.
+
+        Parameters
+        ----------
+        fx, fy, fw, fh : float
+            Rectángulo en fracciones (0-1) del frame que se ve ahora, así la
+            interfaz no necesita conocer el sensor. Sin argumentos, vuelve al
+            sensor completo.
+        """
+        cur = self.stream_frame()
+        if cur is None:
+            raise CameraError("La cámara no expone %s" % CCD_STREAM_FRAME)
+        if (fx, fy, fw, fh) == (0.0, 0.0, 1.0, 1.0):
+            values = {"X": 0, "Y": 0, "WIDTH": cur["max_width"], "HEIGHT": cur["max_height"]}
+        else:
+            fx, fy = max(0.0, min(1.0, fx)), max(0.0, min(1.0, fy))
+            fw, fh = max(0.0, min(1.0 - fx, fw)), max(0.0, min(1.0 - fy, fh))
+            # Ancho y alto pares: muchos formatos de vídeo (YUV, Bayer) los exigen.
+            w = max(16, int(cur["width"] * fw) // 2 * 2)
+            h = max(16, int(cur["height"] * fh) // 2 * 2)
+            values = {"X": int(cur["x"] + cur["width"] * fx), "Y": int(cur["y"] + cur["height"] * fy),
+                      "WIDTH": w, "HEIGHT": h}
+        logger.info("Cámara: recorte del stream → %s", values)
+        self.indi.set_number(self.device, CCD_STREAM_FRAME, values)
+        return values
 
     def set_property_value(self, name, value):
         """Router genérico: nombre de ajuste → setter INDI correspondiente.

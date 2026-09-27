@@ -34,6 +34,13 @@ header h1 { font-size:16px; margin:0; }
 #histo { position:absolute; right:8px; bottom:48px; width:256px; height:80px; background:rgba(0,0,0,.55);
          border-radius:6px; display:none; }
 #stage.histo #histo { display:block; }
+#focusOvl { top:8px; right:8px; display:none; pointer-events:auto; width:220px; }
+#stage.focus #focusOvl { display:block; }
+#stage.roi { cursor:crosshair; }
+#roiBox { position:absolute; display:none; border:1px dashed #ffd24d; background:rgba(255,210,77,.08); pointer-events:none; }
+#focusOvl button { padding:0 6px; font-size:11px; float:right; }
+.focus-track { height:6px; background:rgba(255,255,255,.15); border-radius:3px; margin-top:4px; }
+#focusBar { height:100%; width:0; border-radius:3px; }
 #tools { position:absolute; right:8px; bottom:8px; display:flex; gap:4px; }
 #tools button { padding:4px 9px; background:rgba(20,26,38,.85); }
 #stage:fullscreen { width:100vw; height:100vh; }

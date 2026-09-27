@@ -47,16 +47,25 @@
       </svg>
     </div>
     <div id="stageMsg">El video aparecerá aquí<br>(conecta la cámara en la pestaña Cámara)</div>
+    <div id="roiBox"></div>
     <div id="info" class="ovl" style="display:none"></div>
     <div id="capOvl" class="ovl"></div>
     <div id="drvMsg" class="ovl"></div>
-    <canvas id="histo" width="256" height="80" title="Histograma (luminancia, escala log)"></canvas>
+    <canvas id="histo" width="256" height="80" title="Histograma (luminancia, escala log) y píxeles saturados"></canvas>
+    <div id="focusOvl" class="ovl" title="Nitidez del centro de la imagen: enfoca buscando el máximo">
+      Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b>
+      <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
+      <div class="focus-track"><div id="focusBar"></div></div>
+    </div>
     <div id="tools">
       <button id="zOut" title="Alejar">&minus;</button>
       <button id="zReset" title="Encajar">1:1</button>
       <button id="zIn" title="Acercar">+</button>
       <button id="tReticle" title="Retícula">&#8982;</button>
       <button id="tHisto" class="active" title="Histograma">&#9636;</button>
+      <button id="tFocus" title="Ayuda de enfoque">&#9678;</button>
+      <button id="tRoi" hidden title="Recortar: arrastra un rectángulo sobre la imagen (más fps en planetas)">&#11034;</button>
+      <button id="tRoiReset" hidden title="Quitar el recorte: sensor completo">&#10005;&#11034;</button>
       <button id="tFull" title="Pantalla completa">&#9974;</button>
     </div>
   </div>
@@ -94,8 +103,14 @@
           <div class="row">
             <button id="recStart" class="primary" title="Grabar video AVI">&#9679; Grabar</button>
             <button id="recStop" class="danger" disabled title="Detener grabación">&#9632;</button>
+            <select id="recLimit" title="Duración: la grabación se para sola">
+              <option value="">sin límite</option><option>30</option><option>60</option><option>90</option>
+              <option>120</option><option>180</option><option>300</option>
+            </select>
             <span id="recDur" class="msg"></span>
           </div>
+          <div class="row"><label for="recLabel">Objeto</label>
+            <input type="text" id="recLabel" style="flex:1" placeholder="nombre del archivo (lo rellena el goto)"></div>
           <div class="row" id="recBar" hidden>
             <label style="min-width:0"><input type="checkbox" id="recAll"> Todo</label>
             <span class="grow msg" id="recSel"></span>

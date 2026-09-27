@@ -61,9 +61,11 @@ Grabación directa con AVIRecorder::
 """
 
 import os
+import re
 import struct
 import threading
 import time
+import unicodedata
 
 import config
 from log import get_logger
@@ -420,6 +422,12 @@ class AVIRecorder:
                     self.path, self.frames, self.fps, file_size + 8)
 
 
+def _safe_label(label):
+    """"Júpiter" → "Jupiter", "M 42" → "M_42": solo ASCII, cifras, "_" y "-"."""
+    text = unicodedata.normalize("NFKD", label or "").encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")[:40]
+
+
 class RecordingManager:
     """Gestiona grabaciones de video: arrancar, parar, listar, borrar.
 
@@ -455,6 +463,8 @@ class RecordingManager:
         self.recorder = None
         self._lock = threading.Lock()
         self._record_started = 0.0
+        self._limit = None
+        self._timer = None
         camera.frame_listeners.append(self._on_frame)
         self._ensure_dir()
 
@@ -487,7 +497,7 @@ class RecordingManager:
         """bool: True si hay una grabación en curso."""
         return self.recorder is not None
 
-    def start(self, filename=None):
+    def start(self, filename=None, duration=None, label=None):
         """Inicia una grabación de video.
 
         Garantiza que el streaming está activo (lo arranca o lo reinicia
@@ -499,6 +509,13 @@ class RecordingManager:
         filename : str, optional
             Nombre del archivo de salida. Si es None, genera uno con
             timestamp: ``video_YYYYMMDD_HHMMSS.avi``.
+        duration : float, optional
+            Segundos tras los que la grabación se para sola. En planetaria se
+            graba un tiempo fijo (p. ej. 60-90 s en Júpiter, que rota rápido y
+            emborrona los detalles si se graba más).
+        label : str, optional
+            Objeto grabado (p. ej. "Júpiter"): sustituye a "video" en el
+            nombre, ``Jupiter_YYYYMMDD_HHMMSS.avi``.
 
         Returns
         -------
@@ -546,12 +563,20 @@ class RecordingManager:
                 raise RuntimeError("Ya hay una grabación en curso")
             if not filename:
                 ts = time.strftime("%Y%m%d_%H%M%S")
-                filename = "video_%s.%s" % (ts, config.RECORD_EXT)
+                filename = "%s_%s.%s" % (_safe_label(label) or "video", ts, config.RECORD_EXT)
             self._ensure_dir()
             path = os.path.join(config.RECORDINGS_DIR, filename)
             self.recorder = AVIRecorder(path, width, height, fps=fps)
             self._record_started = time.time()
-            logger.info("Grabación iniciada: %s", path)
+            self._limit = float(duration) if duration else None
+            if self._limit:
+                # Temporizador y no conteo de frames: se para aunque el
+                # driver deje de enviar imágenes.
+                self._timer = threading.Timer(self._limit, self.stop)
+                self._timer.daemon = True
+                self._timer.start()
+            logger.info("Grabación iniciada: %s%s", path,
+                        " (%g s)" % self._limit if self._limit else "")
             return {"path": path, "fps": fps, "width": width, "height": height}
 
     def stop(self):
@@ -577,6 +602,9 @@ class RecordingManager:
         """
         with self._lock:
             rec, self.recorder = self.recorder, None
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
             if rec is None:
                 return None
             rec.close()
@@ -620,6 +648,7 @@ class RecordingManager:
             "path": os.path.basename(rec.path),
             "frames": rec.frames,
             "duration": round(time.time() - self._record_started, 1),
+            "limit": self._limit,
             "fps": round(fps, 2) if fps else None,
             "width": rec.width,
             "height": rec.height,

@@ -600,6 +600,30 @@ def api_camera_property():
     return _json_ok(cam.settings())
 
 
+@app.route("/api/camera/roi", methods=["POST"])
+def api_camera_roi():
+    """Recorta el stream (ROI) con ``CCD_STREAM_FRAME``.
+
+    Body JSON
+    ---------
+    x, y, width, height : float
+        Rectángulo en fracciones (0-1) del frame que se ve ahora. Sin campos,
+        vuelve al sensor completo.
+
+    Returns
+    -------
+    JSON
+        Los valores enviados al driver (píxeles del sensor).
+    """
+    p = request.get_json(silent=True) or {}
+    try:
+        values = cam.set_stream_roi(float(p.get("x", 0)), float(p.get("y", 0)),
+                                    float(p.get("width", 1)), float(p.get("height", 1)))
+    except (camera.CameraError, TypeError, ValueError) as exc:
+        return _json_err(str(exc))
+    return _json_ok(values)
+
+
 @app.route("/api/camera/presets")
 def api_camera_presets():
     """Perfiles de propiedades INDI de la cámara activa (ver ``apply_preset``).
@@ -1038,13 +1062,21 @@ def api_sky_solar_system():
 def api_record_start():
     """Inicia una grabación de video AVI.
 
+    Body JSON (opcional)
+    --------------------
+    duration : float
+        Segundos tras los que se para sola (sin él, hasta pulsar parar).
+    label : str
+        Objeto grabado, para el nombre del archivo (``Jupiter_...avi``).
+
     Returns
     -------
     JSON
         ``{"path": str, "fps": int, "width": int, "height": int}``
     """
+    payload = request.get_json(silent=True) or {}
     try:
-        info = rec.start()
+        info = rec.start(duration=payload.get("duration"), label=payload.get("label"))
     except (RuntimeError, ValueError) as exc:
         return _json_err(str(exc))
     return _json_ok(info)

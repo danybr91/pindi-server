@@ -73,6 +73,7 @@ function selectObject(o) {
       "destruye la cámara y puede causar ceguera. ¿Continuar?")) return;
   $("gotoRa").value = fmtSexa(o.ra, true); $("gotoDec").value = fmtSexa(o.dec, false);
   $("gotoInfo").textContent = o.name + " · " + describe(o);
+  $("recLabel").value = o.name;  // nombre de las grabaciones de este objeto
   $("gotoInfo").classList.toggle("err", o.alt != null && o.alt < 0);
   $("gotoMsg").textContent = "";
 }

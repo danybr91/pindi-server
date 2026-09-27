@@ -102,6 +102,15 @@ def test_recording_manager():
     assert mgr.status()["recording"] is False
     os.remove(out["path"])
 
+    # duración fija: se para sola; el objeto da nombre al archivo
+    import time
+    info = mgr.start(duration=0.3, label="Júpiter / M 42")
+    assert os.path.basename(info["path"]).startswith("Jupiter_M_42_"), info["path"]
+    assert mgr.status()["limit"] == 0.3
+    time.sleep(0.6)
+    assert not mgr.recording, "la grabación con duración debe pararse sola"
+    os.remove(info["path"])
+
 
 if __name__ == "__main__":
     test_jpeg_size()

@@ -125,6 +125,8 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   atrás; `abort_snapshot()` cancela. `snapshot()` es la versión síncrona.
 - Ajustes guardados por dispositivo (`persist`, clave `camera:<device>`):
   exposiciones, gain, offset, binning; se re-aplican al conectar.
+- Recorte del stream: `set_stream_roi(fx, fy, fw, fh)` en fracciones del frame visible →
+  `CCD_STREAM_FRAME` en píxeles del sensor (`stream_frame()` en el estado).
 - Watchdog: si el stream no entrega frames en 5s (5s + exposición para el primero
   tras arrancar), lo reinicia automáticamente (máx 5 veces).
 - `_enable_blobs()`: registra BLOBs por el par exacto (device, name), no con comodines.
@@ -156,6 +158,9 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 - Tasas de slew: normaliza a rango ordinal (GUIDE=1, CENTERING=2, FIND=3, MAX=4).
 
 ### Grabación (recording.py)
+- `RecordingManager.start(duration=, label=)`: con duración se para sola (Timer);
+  `label` (objeto del goto) da nombre al archivo, pasado a ASCII (`_safe_label`).
+- `/recordings.zip`: ZIP sin compresión generado por trozos mientras se envía.
 - AVI/MJPEG puro (RIFF): cabecera hdrl, lista movi con chunks `00dc`, índice `idx1`.
 - `jpeg_size()`: lee dimensiones del marcador SOF del JPEG.
 - Frames llegan como JPEG ya comprimidos por el driver INDI.

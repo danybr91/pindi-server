@@ -171,7 +171,15 @@ una exposición no da frames (el watchdog lo reinicia a los pocos segundos).
 ### Vídeo
 - Superpuesto: fps reales, resolución, antigüedad del frame, temperatura del
   sensor y último mensaje del driver.
-- **Histograma** (luminancia, escala log) con las marcas de negro/blanco.
+- **Histograma** (luminancia, escala log) con las marcas de negro/blanco y el
+  **porcentaje de píxeles saturados** (en rojo si hay alguno: se pierde detalle).
+- **Enfoque** (◎): nitidez del centro de la imagen y el mejor valor visto;
+  la barra se pone verde cerca del máximo. Se enfoca buscando el máximo.
+- **Recorte** (⬚): arrastrar un rectángulo sobre la imagen recorta el stream
+  (`CCD_STREAM_FRAME`); ✕⬚ vuelve al sensor completo. Solo si el driver lo
+  respeta: `indi_v4l2_ccd` en Motion-JPEG lo ignora (envía el JPEG de la
+  cámara tal cual); ahí se gana fps eligiendo una resolución menor en
+  `V4L2_SIZE_DISCRETE` (pestaña INDI o perfil de vídeo).
 - **Niveles** negro/blanco + gamma, brillo, contraste y saturación. **Auto-estirar**
   ajusta negro/blanco al histograma (una vez o en continuo). Todo es solo del
   navegador: no afecta a lo grabado.
@@ -182,10 +190,31 @@ una exposición no da frames (el watchdog lo reinicia a los pocos segundos).
 
 ### Grabación y capturas
 - **Grabar**: AVI/MJPEG (reproducible en VLC) con los FPS reales medidos.
+  Duración opcional (30 s-5 min): se para sola. **Objeto**: da nombre al
+  archivo (`Jupiter_20260927_213000.avi`); lo rellena el goto al elegir un objeto.
 - **Instantánea**: se ejecuta en segundo plano con cuenta atrás (la que da el
   driver en `CCD_EXPOSURE`) y se puede **cancelar** (`CCD_ABORT_EXPOSURE`). Pausa
   el stream, guarda el FITS en `recordings/` y lo reanuda.
-- La lista permite descargar o borrar videos e instantáneas.
+- La lista permite seleccionar archivos (o todos) y descargarlos en un ZIP o
+  borrarlos.
+
+### Guía rápida: grabar planetas y la Luna
+1. **Apuntar**: pestaña Telescopio → botón del planeta → Ir. Centra con la
+   cruceta en CENTERING o GUIDE y la retícula (⌖). Para la Luna, `TRACK_LUNAR`
+   en `TELESCOPE_TRACK_MODE` (pestaña INDI) si la montura lo tiene.
+2. **Enfocar**: activa ◎ y mueve el enfoque despacio buscando el máximo;
+   cuando lo pases, vuelve atrás hasta que la barra quede verde.
+3. **Exposición**: la más corta que deje ver el planeta (congela la
+   turbulencia), subiendo el gain si hace falta. El histograma debe indicar
+   **sin saturar**: los píxeles quemados no se recuperan al procesar.
+4. **Grabar**: duración según el objeto, porque rotan y emborronan los
+   detalles si se graba más: Júpiter 60-90 s, Marte y Saturno 2-3 min, la
+   Luna lo que se quiera. Mejor varias tandas cortas que una larga.
+5. **Procesar** (en el ordenador): descarga los AVI y apila los mejores frames
+   con [AutoStakkert!](https://www.autostakkert.com/) (o
+   [PIPP](https://sites.google.com/site/astropipp/) para recortar/centrar
+   antes); luego wavelets en [RegiStax](https://www.astronomie.be/registax/)
+   o similar. Todos aceptan el AVI de la app.
 
 ### Telescopio
 - Cruceta (mantener pulsado): `TELESCOPE_MOTION_NS` / `TELESCOPE_MOTION_WE`.
