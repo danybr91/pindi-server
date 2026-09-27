@@ -745,9 +745,9 @@ class TelescopeController:
         logger.info("Telescopio: tasa slew → %s", name)
         prop = self._require(SLEW_RATE)
         choices = [n for n in prop.elements if not n.endswith("_VALUE")]
-        # Monturas con escala numérica (Celestron: 1x..9x): se reparten las
-        # cuatro tasas amigables a lo largo de la escala. Antes "5x" se
-        # tomaba como rango 5 y FIND acababa en 3x (muy lenta) y MAX en 4x.
+        # Monturas con escala numérica (1x..9x): se reparten las cuatro tasas
+        # amigables a lo largo de toda la escala. Tomar "5x" como rango ordinal
+        # 5 dejaría FIND en 3x (muy lenta) y MAX en 4x.
         match = _numeric_rate_for(name, choices)
         if match is not None:
             self.indi.set_switch(self.device, SLEW_RATE, match)

@@ -785,12 +785,11 @@ def stream_frame():
     Response
         JPEG con Content-Type ``image/jpeg``, o 204 si no hay streaming.
     """
-    # OPTIMIZACIÓN: la web anterior pedía /stream/frame en cada
-    # requestAnimationFrame (~60 peticiones/s) aunque la cámara diera 10 fps:
-    # la mayoría devolvían el mismo JPEG otra vez, y con 204 giraba en vacío.
-    # Con ?next=1 la petición espera (sin CPU, en una Condition) al siguiente
-    # frame nuevo: una petición por frame real, sin duplicados, y el frame
-    # sale hacia el navegador en cuanto el driver lo entrega.
+    # OPTIMIZACIÓN: con ?next=1 la petición espera (sin CPU, en una
+    # Condition) al siguiente frame nuevo: una petición por frame real, sin
+    # duplicados, y el frame sale hacia el navegador en cuanto el driver lo
+    # entrega. Pedir frames a un ritmo fijo devolvería el mismo JPEG una y
+    # otra vez cuando la cámara va más lenta que el navegador.
     if not cam.streaming or not cam.connected:
         return Response(status=204)
     frame = cam.wait_frame(timeout=2) if "next" in request.args else cam.latest_frame
@@ -1307,10 +1306,9 @@ def api_events():
 
     Ocupa un hilo del servidor mientras el navegador lo mantiene abierto.
     """
-    # OPTIMIZACIÓN: antes la web hacía cuatro sondeos en bucle (estado cada
-    # 1,5 s, log cada 4 s, dispositivos cada 5 s, grabaciones cada 6 s): unas
-    # 60 peticiones por minuto por navegador, y los cambios llegaban tarde.
-    # Ahora hay una sola conexión abierta por la que el servidor empuja:
+    # OPTIMIZACIÓN: una sola conexión abierta por navegador, en vez de
+    # sondeos periódicos (decenas de peticiones por minuto y cambios que
+    # llegan tarde). Por ella el servidor empuja:
     #   - el estado, solo si ha cambiado (se compara el JSON serializado);
     #   - las líneas de log nuevas (número de secuencia, sin reenviar nada);
     #   - la lista de grabaciones, mirando el disco como mucho cada 3 s.

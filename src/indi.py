@@ -463,17 +463,15 @@ class _MessageParser:
             El inicio de la etiqueta raíz queda en ``self._start`` (así se
             descartan comentarios o declaraciones entre documentos).
         """
-        # OPTIMIZACIÓN (el problema de rendimiento más grave de la versión
-        # anterior): antes se recorría el buffer byte a byte en Python y,
-        # además, desde el principio en cada feed(). Un FITS de 2,6 MB llega
-        # como ~3,5 MB de base64 en trozos de 64 KB, así que el coste era
-        # cuadrático: 150 s en la Raspberry Pi, con el hilo INDI (y el video)
-        # bloqueado. Ahora:
+        # OPTIMIZACIÓN: un FITS de 2,6 MB llega como ~3,5 MB de base64 en
+        # trozos de 64 KB. Recorrerlo byte a byte en Python, y desde el
+        # principio en cada feed(), tiene coste cuadrático (minutos en la
+        # Raspberry Pi, con el hilo INDI y el vídeo bloqueados). Por eso:
         #   1. se salta de '<' en '<' con bytearray.find(), que está en C; el
         #      base64 no contiene '<', así que un BLOB entero se salta de golpe;
         #   2. se reanuda donde se quedó el feed() anterior (_pos/_depth), de
         #      modo que cada byte se examina una sola vez.
-        # Resultado: el mismo FITS en 0,22 s en la Pi (0,01 s en un PC).
+        # Así ese FITS se procesa en 0,22 s en la Pi (0,01 s en un PC).
         buf = self._buf
         n = len(buf)
         i = self._pos

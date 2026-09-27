@@ -318,8 +318,8 @@ class AVIRecorder:
         """
         # Los fps del stream INDI no son fijos (dependen de la exposición por
         # frame, de la luz y de la CPU): se miden en lugar de suponer 30. Con
-        # fps fijos el AVI de la versión anterior se reproducía 3 veces más
-        # rápido de lo real.
+        # unos fps fijos el AVI se reproduciría más rápido o más lento que la
+        # realidad.
         if self.frames < 2 or self._last_t <= self._first_t:
             return None
         return (self.frames - 1) / (self._last_t - self._first_t)
@@ -486,7 +486,7 @@ class RecordingManager:
         """
         # Se ejecuta en el hilo de red INDI con cada frame: solo escribe a
         # disco. Por eso start() no hace nada lento con este lock tomado
-        # (antes reiniciaba el stream dentro del lock y bloqueaba este hilo).
+        # (reiniciar el stream dentro del lock bloquearía este hilo).
         with self._lock:
             rec = self.recorder
             if rec is not None:

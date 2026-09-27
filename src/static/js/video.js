@@ -50,11 +50,9 @@ export function update(cam) {
 // ======================================================= funciones privadas
 // ---- vídeo ----
 // Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
-// frame nuevo, así que se pide uno tras otro sin duplicados.
-// Antes se pedía un frame en cada requestAnimationFrame (~60 peticiones/s con
-// una cámara de 10 fps) y se pintaba en un <canvas> estirado (imagen
-// deformada). Ahora hay una petición por frame real y un <img> con
-// object-fit: contain, que el navegador decodifica y escala por hardware.
+// frame nuevo, así que se pide uno tras otro sin duplicados (una petición por
+// frame real). Se pinta en un <img> con object-fit: contain, que el navegador
+// decodifica y escala por hardware sin deformar la imagen.
 async function videoLoop(gen) {
   while (_videoOn && gen === _videoGen) {
     try {
