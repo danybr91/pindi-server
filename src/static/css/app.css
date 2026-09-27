@@ -49,28 +49,12 @@ a.badge:hover { border-color:var(--accent); color:var(--accent); }
                border:1px solid var(--line); }
 #stage.focus #focusOvl { display:block; }
 /* Exposímetro (pestaña Cámara, grupo Imagen) */
-/* Barra de 8 px con zonas de agarre grandes para el dedo, separadas en
-   vertical: arriba el triángulo del marcador (nivel) y abajo la barra con la
-   franja y sus tiradores. Si se solaparan, con el nivel cerca de un borde de
-   la franja no se podría coger el borde. */
-.exp-track { position:relative; flex:1; height:34px; touch-action:none; user-select:none; }
-.exp-track::before { content:""; position:absolute; left:0; right:0; top:16px; height:8px;
-                     background:rgba(255,255,255,.15); border-radius:4px; }
-#expBandBar { position:absolute; top:16px; height:8px; background:rgba(46,204,113,.35); cursor:grab; }
-.exp-handle { position:absolute; top:-4px; width:14px; height:18px; margin-left:-7px; cursor:ew-resize; }
-.exp-handle::after { content:""; position:absolute; left:5px; top:0; width:4px; height:18px;
-                     border-radius:2px; background:var(--ok); }
-#expLoH { left:0; } #expHiH { left:100%; }
-.exp-handle:focus-visible::after { outline:2px solid var(--accent); }
-/* Marcador del nivel: triángulo de color (--c) para agarrarlo y una línea
-   hasta la barra que deja pasar los clics a los tiradores. */
-#expMark { position:absolute; top:0; width:18px; height:12px; margin-left:-9px; cursor:grab; }
-#expMark::before { content:""; position:absolute; left:3px; top:0; border:6px solid transparent;
-                   border-top:10px solid var(--c, var(--warn)); border-bottom:0; }
-#expMark::after { content:""; position:absolute; left:8px; top:10px; width:2px; height:16px;
-                  background:var(--c, var(--warn)); pointer-events:none; }
-#expGoal { position:absolute; top:0; height:28px; margin-left:-1px; border-left:2px dashed var(--fg);
-           pointer-events:none; }
+/* Exposímetro: barra de nivel con una marca (roja si está quemado). */
+.exp-track { position:relative; flex:1; height:8px; background:rgba(255,255,255,.15); border-radius:4px; }
+#expMark { position:absolute; top:-4px; width:4px; height:16px; margin-left:-2px; border-radius:2px;
+           background:var(--accent); }
+#expMark.sat { background:var(--bad); }
+#expSliderVal { min-width:64px; }
 .row label.inline { min-width:0; }
 #stage.roi { cursor:crosshair; }
 #roiBox { position:absolute; display:none; border:1px dashed #ffd24d; background:rgba(255,210,77,.08); pointer-events:none; }

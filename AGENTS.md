@@ -43,7 +43,7 @@ desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
 | `docker/gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
 | `src/static/index.html` | Interfaz web (español, sin build): solo marcado. Pestañas Cámara / Telescopio / INDI con grupos `<details>`. |
 | `src/static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
-| `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `frames.js`: long-polling de frames (operador y espectadores); `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, auto-estirado, histograma; `stack.js`: apilado en vivo (media móvil exponencial, solo en pantalla); `focus.js`: ayuda de enfoque (lupa a resolución real, nitidez en el punto elegido, gráfica); `exposure.js`: exposímetro del grupo «Imagen» (franja objetivo y exposición de stream automática, nunca grabando); `log.js`; `util.js` (`api`, `act`, `store`). |
+| `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `frames.js`: long-polling de frames (operador y espectadores); `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, auto-estirado, histograma; `stack.js`: apilado en vivo (media móvil exponencial, solo en pantalla); `focus.js`: ayuda de enfoque (lupa a resolución real, nitidez en el punto elegido, gráfica); `exposure.js`: grupo «Imagen»: exposímetro (solo indica el nivel) y deslizador de exposición manual (control en vivo ☀ mientras se mueve; `STREAMING_EXPOSURE` al soltar, nunca grabando); `log.js`; `util.js` (`api`, `act`, `store`). |
 | `src/static/viewer.html` | Página de espectadores (`/ver`): vídeo y ficha del objeto, sin controles (`js/viewer.js`, `css/viewer.css`). |
 | `static/docs.html` | Swagger UI para documentación de la API. |
 | `docs/` | `drivers.md` (fallos de drivers concretos y perfiles que los sortean) y capturas del README (`img/`). |
@@ -136,8 +136,9 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 - `STREAMING_EXPOSURE` solo la leen los drivers al arrancar el vídeo: `set_stream_exposure()`
   reinicia el stream (pausa de 0,5 s, como Ekos). Exposición sin cortes: el usuario marca con ☀
   en la pestaña INDI un control numérico del driver (`live_exposure`, persistido por dispositivo;
-  `PUT /api/camera/live-exposure`); el exposímetro lo usa en su lugar y `start_stream()` lo
-  re-aplica al arrancar.
+  `PUT /api/camera/live-exposure`); el deslizador de exposición lo usa en su lugar y
+  `start_stream()` lo re-aplica al arrancar. Nada ajusta la exposición solo: un bucle
+  automático sobre `STREAMING_EXPOSURE` reiniciaba el vídeo una y otra vez en la Pi.
 - Recorte del stream: `set_stream_roi(fx, fy, fw, fh)` en fracciones del frame visible →
   `CCD_STREAM_FRAME` en píxeles del sensor (`stream_frame()` en el estado).
 - Watchdog: si el stream no entrega frames en 5s (5s + exposición para el primero

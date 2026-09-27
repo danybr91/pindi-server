@@ -18,10 +18,9 @@ montura que tenga driver INDI.
   saturación y recorte del sensor (⬚).
 - **Ayuda de enfoque** (◎): lupa con los píxeles reales del sensor en el punto
   que elijas, y la nitidez de ese punto con su evolución en una gráfica.
-- **Exposímetro** para Sol, Luna y planetas: indica si el brillo está dentro
-  de una franja objetivo. Arrastrando el nivel se fija la exposición de la
-  cámara (la que se graba), y en automático la mantiene en la franja (nunca
-  durante una grabación) aunque pasen nubes.
+- **Exposímetro** para Sol, Luna y planetas: el nivel de las zonas más
+  brillantes, en rojo si se queman, junto a un deslizador de exposición que
+  cambia la de la cámara (la que se graba).
 - **Apilado en vivo** para cielo profundo: promedia los últimos frames y saca
   nebulosas y galaxias que en un frame suelto no se ven, incluso con una
   cámara modesta. Junto con el auto-estirado, es solo en pantalla: no cambia
@@ -128,10 +127,8 @@ reconecta sola si se reinicia.
    limbo de un planeta, una estrella), míralo en la lupa a tamaño real y mueve
    el enfocador despacio hasta el máximo de la gráfica; cuando empiece a bajar,
    vuelve atrás. La imagen reducida engaña: parece nítida aunque no lo esté.
-4. **Ajusta la exposición** con el exposímetro (pestaña Cámara, grupo Imagen):
-   arrastra el triángulo del nivel hasta donde lo quieras y la exposición de la
-   cámara se ajusta sola; o marca *automática* para que se mantenga dentro de la
-   franja verde (sus bordes también se arrastran).
+4. **Ajusta la exposición** con el deslizador del grupo Imagen (pestaña
+   Cámara) mirando el exposímetro: alto, pero sin llegar al rojo (quemado).
 5. **Graba** (con duración fija si quieres) o haz una **instantánea**. Los
    archivos se descargan desde la misma pestaña, uno a uno o en un ZIP.
 
@@ -144,10 +141,11 @@ Si un driver necesita ajustes propios para el vídeo o las capturas, se guardan
 en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md).
 
 **Exposición sin cortes.** La exposición de vídeo estándar de INDI solo la leen
-los drivers al arrancar el vídeo, así que cambiarla lo corta ~0,6 s (Ekos hace
-lo mismo). Si tu driver tiene un control de exposición que se aplica al momento
-(en ZWO, `CCD_CONTROLS` → `Exposure`), márcalo con ☀ en la pestaña INDI: el
-exposímetro lo usará sin cortar el vídeo.
+los drivers al arrancar el vídeo, así que cambiarla lo corta (0,6-2 s según la
+cámara; Ekos hace lo mismo) y el deslizador solo la aplica al soltarlo. Si tu
+driver tiene un control de exposición que se aplica al momento (en ZWO,
+`CCD_CONTROLS` → `Exposure`), márcalo con ☀ en la pestaña INDI: el deslizador
+lo moverá en vivo, sin cortar el vídeo.
 
 ## Divulgación
 

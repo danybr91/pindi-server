@@ -16,10 +16,10 @@ escribible tiene dos botones:
   antes de cada instantánea.
 
 Además, el botón ☀ de cada número escribible marca el **control de exposición
-en vivo**: el exposímetro lo usa en vez de `STREAMING_EXPOSURE`, que los drivers
-solo leen al arrancar el vídeo (cambiarla obliga a reiniciarlo). En ZWO es
-`CCD_CONTROLS` → `Exposure` (µs); las unidades dan igual, el exposímetro aprende
-cómo responde el brillo.
+en vivo**: el deslizador de exposición (grupo Imagen) lo mueve en vez de
+`STREAMING_EXPOSURE`, que los drivers solo leen al arrancar el vídeo (cambiarla
+obliga a reiniciarlo). En ZWO es `CCD_CONTROLS` → `Exposure` (µs); el
+deslizador usa las unidades y el rango que declara el driver.
 
 Los perfiles se guardan por dispositivo en `data/settings.json`. Tras una
 instantánea, la app restaura cualquier propiedad que el driver haya cambiado
@@ -44,8 +44,8 @@ Fallos conocidos:
 Exposición en vivo (probado en la Raspberry Pi con una webcam UVC):
 
 - El control es `Image Adjustments` → `Exposure Time, Absolute` (unidades V4L2
-  de 100 µs, rango 1–5000). Márcalo con ☀ y el exposímetro ajusta la
-  exposición sin cortar el vídeo (mayor hueco entre frames 0,18 s).
+  de 100 µs, rango 1–5000). Márcalo con ☀ y el deslizador de exposición la
+  cambia sin cortar el vídeo (mayor hueco entre frames 0,18 s).
 - Solo tiene efecto con `MENU002` (Auto Exposure) en **Manual Mode**. El perfil
   de vídeo de abajo la pone en *Aperture Priority Mode* en cada arranque del
   vídeo: para usar la exposición en vivo, cambia ese elemento del perfil a
