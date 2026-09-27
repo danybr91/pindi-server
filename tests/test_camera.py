@@ -210,6 +210,34 @@ def main():
     assert v4l.props["V4L2_FORMAT"].switch("YUYV 4:2:2"), "vacío = no tocar"
     print("OK: webcams V4L2: JPEG/YUYV con la resolución conservada")
 
+    # --- la instantánea restaura la exposición automática de la webcam -------
+    v4l.props["MENU002"] = _prop("MENU002", "switch", {"MENU002_OPT000": "Off", "MENU002_OPT001": "On"},
+                                 rule="OneOfMany")
+    v4l.props["MENU002"].label = "Auto Exposure"
+    v4l.props["Image Adjustments"] = _prop("Image Adjustments", "number", {"CTRL01": 300.0, "CTRL02": 32.0})
+    v4l.props["Image Adjustments"].elements["CTRL01"].label = "Exposure Time, Absolute"
+    driver_prev = v4l._set
+
+    def driver_exp(kind, name, values):  # el driver pasa a manual al exponer y entrega el FITS
+        driver_prev(kind, name, values)
+        if name == "CCD_EXPOSURE":
+            driver_prev("switch", "MENU002", {"MENU002_OPT000": "On"})
+            driver_prev("number", "Image Adjustments", {"CTRL01": 5000.0})
+            v4l.blob(FITS, ".fits")
+    v4l._set = driver_exp
+    v4l.deliver = False
+    cam3.snapshot(exposure=0.1)
+    assert v4l.props["MENU002"].switch("MENU002_OPT001"), "debe volver a exposición automática"
+    for e in v4l.props["MENU002"].elements.values():  # modo inicial desconocido (ninguno On)
+        e.value = "Off"
+    v4l.props["MENU002"].elements["MENU002_OPT000"].label = "Manual Mode"
+    v4l.props["MENU002"].elements["MENU002_OPT001"].label = "Aperture Priority Mode"
+    cam3.snapshot(exposure=0.1)
+    assert v4l.props["MENU002"].switch("MENU002_OPT001"), "sin modo inicial: la opción no manual"
+    assert v4l.props["Image Adjustments"].value("CTRL01") == 300.0
+    assert v4l.props["Image Adjustments"].value("CTRL02") == 32.0
+    print("OK: la instantánea restaura la exposición de la webcam")
+
     # --- desconectar a propósito no reconecta -----------------------------------
     cam.disconnect()
     assert ("switch", DEV, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent

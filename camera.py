@@ -1442,6 +1442,7 @@ class CameraController:
         was_streaming = self.streaming
         if was_streaming:
             self.stop_stream()
+        controls = self._v4l2_exposure_controls()
         try:
             self._select_v4l2_format(config.V4L2_SNAPSHOT_FORMAT, 10)
             with self._frame_cond:
@@ -1458,8 +1459,58 @@ class CameraController:
             logger.info("Snapshot guardado: %s (%d bytes)", path, len(blob))
             return path
         finally:
+            self._restore_controls(controls)
             if was_streaming:
                 self.start_stream()
+
+    def _v4l2_exposure_controls(self):
+        """Controles de exposición de una webcam ``indi_v4l2_ccd``.
+
+        Al hacer una exposición individual el driver pasa la webcam a
+        exposición manual con el tiempo de la captura y no la devuelve: el
+        video se queda a ~2 fps. Se guardan "Auto Exposure" y los elementos
+        "Exposure Time" para restaurarlos al terminar.
+
+        Returns
+        -------
+        list[tuple[str, str, dict]]
+            ``(propiedad, tipo, {elemento: valor})``; vacía si no es V4L2.
+        """
+        if self.indi.get_property(self.device, V4L2_FORMAT) is None:
+            return []
+        out = []
+        for name, prop in self.indi.properties(self.device).items():
+            if prop.kind == "switch" and "auto exposure" in (prop.label or "").lower():
+                out.append((name, "switch", {n: e.value for n, e in prop.elements.items()}))
+            elif prop.kind == "number":
+                values = {n: e.value for n, e in prop.elements.items()
+                          if "exposure time" in (e.label or "").lower()}
+                if values:
+                    out.append((name, "number", values))
+        return out
+
+    def _restore_controls(self, saved):
+        """Vuelve a aplicar los controles guardados que hayan cambiado.
+
+        Si ninguna opción de un switch estaba marcada (el driver no informa
+        del modo inicial), se elige la primera que no sea "Manual".
+        """
+        for name, kind, values in saved:
+            prop = self.indi.get_property(self.device, name)
+            if prop is None:
+                continue
+            try:
+                if kind == "switch":
+                    on = next((n for n, v in values.items() if v == "On"), None)
+                    if on is None:
+                        on = next((n for n, e in prop.elements.items()
+                                   if "manual" not in (e.label or n).lower()), None)
+                    if on and not prop.switch(on):
+                        self.indi.set_switch(self.device, name, on)
+                elif any(prop.value(n) != v for n, v in values.items()):
+                    self.indi.set_number(self.device, name, values)
+            except Exception as exc:
+                logger.warning("No se pudo restaurar %s: %s", name, exc)
 
     def _wait_capture(self, seq, timeout=15):
         """Espera un BLOB de captura posterior a ``seq``.
