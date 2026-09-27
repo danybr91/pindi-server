@@ -1187,13 +1187,15 @@ class INDIClient:
         with self._lock:
             return sorted(self.devices)
 
-    def wait_devices(self, timeout=30.0, ready_timeout=15.0):
+    def wait_devices(self, timeout=30.0, ready_timeout=15.0, quiet=1.0):
         """Espera a que indiserver anuncie dispositivos y sus drivers terminen de cargar.
 
         Al conectar, indiserver define las propiedades de cada driver poco a
-        poco. Un dispositivo está listo cuando ha llegado su ``DRIVER_INFO``
-        (con la interfaz que implementa, necesaria para saber si es una
-        cámara o una montura).
+        poco, un driver detrás de otro. Un dispositivo está listo cuando ha
+        llegado su ``DRIVER_INFO`` (con la interfaz que implementa, necesaria
+        para saber si es una cámara o una montura). Que todos los conocidos
+        estén listos no basta: el siguiente driver puede no haberse anunciado
+        aún. Por eso se espera además ``quiet`` segundos sin dispositivos nuevos.
 
         Parameters
         ----------
@@ -1201,6 +1203,8 @@ class INDIClient:
             Espera máxima (s) a que aparezca el primer dispositivo.
         ready_timeout : float, optional
             Espera máxima (s), después, a que todos tengan ``DRIVER_INFO``.
+        quiet : float, optional
+            Segundos sin dispositivos nuevos para dar la lista por completa.
 
         Returns
         -------
@@ -1209,11 +1213,18 @@ class INDIClient:
             vacía si indiserver no tiene ninguno).
         """
         with self._cond:
-            if self._cond.wait_for(lambda: self.devices, timeout):
-                self._cond.wait_for(
+            if not self._cond.wait_for(lambda: self.devices, timeout):
+                return []
+            deadline = time.monotonic() + ready_timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                ready = self._cond.wait_for(
                     lambda: all("DRIVER_INFO" in props for props in self.devices.values()),
-                    ready_timeout)
-            return sorted(self.devices)
+                    max(0.0, remaining))
+                known = set(self.devices)
+                if not ready or remaining <= 0 or not self._cond.wait_for(
+                        lambda: set(self.devices) != known, min(quiet, remaining)):
+                    return sorted(self.devices)
 
     def wait_property(self, device, name, state=None, timeout=None, check=None):
         """Espera a que exista una propiedad (y opcionalmente cumpla una condición).

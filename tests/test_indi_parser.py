@@ -113,8 +113,14 @@ def test_wait_devices():
             b'<defText name="DRIVER_INTERFACE">2</defText></defTextVector>')
     threading.Timer(0.1, lambda: [c._handle_message(m) for m in _feed_parser([info])]).start()
     t0 = time.monotonic()
-    assert c.wait_devices(timeout=1, ready_timeout=5) == ["CCD"]
+    assert c.wait_devices(timeout=1, ready_timeout=5, quiet=0.3) == ["CCD"]
     assert time.monotonic() - t0 < 2
+    # un segundo driver que se anuncia después de que el primero esté listo
+    # (indiserver los define uno detrás de otro): no debe quedarse fuera
+    tel = (b'<defTextVector device="TEL" name="DRIVER_INFO" state="Idle" perm="ro">'
+           b'<defText name="DRIVER_INTERFACE">5</defText></defTextVector>')
+    threading.Timer(0.2, lambda: [c._handle_message(m) for m in _feed_parser([tel])]).start()
+    assert c.wait_devices(timeout=1, ready_timeout=5, quiet=0.5) == ["CCD", "TEL"]
 
 
 class _CaptureClient(INDIClient):
