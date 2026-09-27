@@ -220,9 +220,14 @@ stage.addEventListener("wheel", e => {
   zoom = Math.min(16, zoom * f); panX *= f; panY *= f; applyZoom();
 }, { passive: false });
 // El arrastre sobre la imagen recorta (modo ROI) o desplaza (con zoom).
+// Sin esto, el navegador empieza a arrastrar la imagen (o la retícula SVG)
+// como si se fuera a soltar en otro sitio, cancela el puntero y el recorte
+// no llega a hacerse.
+stage.addEventListener("dragstart", e => e.preventDefault());
 stage.addEventListener("pointerdown", e => {
-  if (stage.classList.contains("roi")) return roiStart(e);
   if (e.target.closest("#tools, #meters")) return;
+  if (e.pointerType === "mouse") e.preventDefault();
+  if (stage.classList.contains("roi")) return roiStart(e);
   if (zoom <= 1) { if (focus.isOn()) focus.pick(e); return; }
   _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
 });
