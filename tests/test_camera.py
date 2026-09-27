@@ -294,6 +294,21 @@ def main():
     assert ("switch", DEV, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent
     time.sleep(0.5)
     assert not cam.connected, "no debe reconectar tras disconnect()"
+    # --- exposición de stream: con el vídeo en marcha se reinicia -------------
+    # El gestor de stream de INDI solo lee STREAMING_EXPOSURE al arrancar.
+    indi.props["STREAMING_EXPOSURE"] = _prop("STREAMING_EXPOSURE", "number", {"STREAMING_EXPOSURE_VALUE": 0.1})
+    restarts = []
+    cam.restart_stream = lambda: restarts.append(1)
+    cam.streaming = False
+    cam.set_stream_exposure(0.2)
+    assert not restarts, "sin vídeo no hay nada que reiniciar"
+    cam.streaming = True
+    cam.set_stream_exposure(0.3)
+    assert len(restarts) == 1 and cam.stream_exposure == 0.3
+    cam.set_stream_exposure(0.3)
+    assert len(restarts) == 1, "el mismo valor no reinicia"
+    cam.streaming = False
+    print("OK: exposición de stream (reinicia el vídeo en marcha)")
     print("OK: todos los tests de la cámara")
 
 

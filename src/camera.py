@@ -916,7 +916,7 @@ class CameraController:
         # Se aplica la última exposición elegida por el usuario (no la de
         # config), para no perderla tras una instantánea o un reinicio.
         if self.indi.get_property(self.device, STREAM_EXPOSURE_PROP) is not None:
-            self.set_stream_exposure(self.stream_exposure)
+            self._apply_stream_exposure(self.stream_exposure)
         if not st.switch(STREAM_ON_ELEM):
             self.indi.set_switch(self.device, STREAMING, STREAM_ON_ELEM)
             st = self.indi.wait_property(self.device, STREAMING, timeout=min(timeout, 5.0),
@@ -1175,10 +1175,22 @@ class CameraController:
         El valor se recuerda y se vuelve a aplicar en cada
         ``start_stream()`` (reinicios del watchdog, tras una captura...).
 
+        Si el vídeo está en marcha, se reinicia para que el cambio se note:
+        el gestor de stream estándar de INDI lee ``STREAMING_EXPOSURE`` solo
+        al arrancar el vídeo, así que sin reiniciar la imagen seguiría con la
+        exposición anterior.
+
         Examples
         --------
         >>> cam.set_stream_exposure(0.05)  # 50ms por frame
         """
+        changed = float(value) != self.stream_exposure
+        self._apply_stream_exposure(value)
+        if changed and self.streaming:
+            self.restart_stream()
+
+    def _apply_stream_exposure(self, value):
+        """Envía la exposición de stream al driver y la recuerda (sin reiniciar)."""
         logger.info("Cámara: exposición streaming → %ss", value)
         self._set_number(STREAM_EXPOSURE_PROP, STREAM_EXPOSURE_ELEM, value)
         self.stream_exposure = float(value)
