@@ -929,6 +929,7 @@ class CameraController:
             self.last_error = "El streaming no arrancó"
             raise CameraError(self.last_error)
         self._stream_since = time.time()
+        self._reapply_live_exposure()
         logger.info("Streaming iniciado en %s", self.device)
 
     # ------------------------------------------------------------ perfiles
@@ -1443,6 +1444,85 @@ class CameraController:
         self.indi.set_number(self.device, CCD_STREAM_FRAME, values)
         return values
 
+    # ---------------------------------------------- exposición en vivo
+
+    def live_exposure(self):
+        """Control del driver elegido para cambiar la exposición en vivo.
+
+        ``STREAMING_EXPOSURE`` solo la leen los drivers al arrancar el vídeo
+        (cambiarla obliga a reiniciarlo). Muchos drivers tienen además un
+        control propio que se aplica al momento (en ZWO, ``CCD_CONTROLS`` →
+        ``Exposure``). La app no conoce ninguno: el usuario elige cuál en la
+        pestaña INDI, igual que los perfiles.
+
+        Returns
+        -------
+        dict or None
+            ``{"prop", "elem", "label", "available"}`` y, si el driver lo
+            expone ahora, ``value``/``min``/``max``. None si no hay ninguno
+            elegido.
+        """
+        sel = self._saved().get("live_exposure")
+        if not sel:
+            return None
+        out = {"prop": sel["prop"], "elem": sel["elem"], "label": sel["elem"], "available": False}
+        prop = self.indi.get_property(self.device, sel["prop"])
+        elem = prop.elements.get(sel["elem"]) if prop is not None and prop.kind == "number" else None
+        if elem is not None:
+            out.update(available=True, label="%s · %s" % (prop.label or sel["prop"], elem.label or sel["elem"]),
+                       value=elem.value,
+                       min=float(elem.attrs.get("min", 0)), max=float(elem.attrs.get("max", 0)))
+        return out
+
+    def set_live_exposure_control(self, prop_name=None, elem_name=None):
+        """Elige (o, sin argumentos, quita) el control de exposición en vivo.
+
+        Raises
+        ------
+        CameraError
+            Si no es un elemento numérico escribible del driver, o es una
+            propiedad que gestiona la app (``CCD_EXPOSURE`` inicia una
+            exposición al escribirla).
+        """
+        if not prop_name:
+            saved = self._saved()
+            saved.pop("live_exposure", None)
+            persist.update(**{"camera:" + self.device: saved})
+            return None
+        if prop_name in APP_MANAGED or prop_name == STREAM_EXPOSURE_PROP:
+            raise CameraError("%s la gestiona la app" % prop_name)
+        prop = self.indi.get_property(self.device, prop_name)
+        if prop is None or prop.kind != "number" or prop.perm == "ro":
+            raise CameraError("%s no es una propiedad numérica escribible" % prop_name)
+        if elem_name not in prop.elements:
+            raise CameraError("%s no tiene el elemento %s" % (prop_name, elem_name))
+        self._save(live_exposure={"prop": prop_name, "elem": elem_name})
+        logger.info("Cámara: exposición en vivo con %s.%s", prop_name, elem_name)
+        return self.live_exposure()
+
+    def set_live_exposure(self, value):
+        """Cambia la exposición con el control en vivo (sin reiniciar el vídeo)."""
+        info = self.live_exposure()
+        if info is None or not info["available"]:
+            raise CameraError("No hay control de exposición en vivo disponible")
+        value = float(value)
+        if info["max"] > info["min"]:
+            value = min(info["max"], max(info["min"], value))
+        logger.info("Cámara: exposición en vivo %s.%s → %s", info["prop"], info["elem"], value)
+        self.indi.set_number(self.device, info["prop"], {info["elem"]: value})
+        self._save(live_exposure={"prop": info["prop"], "elem": info["elem"], "value": value})
+
+    def _reapply_live_exposure(self):
+        """Tras arrancar el vídeo, vuelve a poner la última exposición en vivo.
+
+        Algunos drivers (ZWO) fijan la exposición del sensor desde
+        ``STREAMING_EXPOSURE`` al arrancar: sin esto se perdería el ajuste.
+        Solo envía (no espera respuesta).
+        """
+        sel = self._saved().get("live_exposure") or {}
+        if "value" in sel and self.indi.get_property(self.device, sel["prop"]) is not None:
+            self.indi.set_number(self.device, sel["prop"], {sel["elem"]: sel["value"]})
+
     def set_property_value(self, name, value):
         """Router genérico: nombre de ajuste → setter INDI correspondiente.
 
@@ -1480,6 +1560,7 @@ class CameraController:
         setters = {
             "exposure":          self.set_exposure,
             "stream_exposure":   self.set_stream_exposure,
+            "live_exposure":     self.set_live_exposure,
             "gain":              self.set_gain,
             "offset":            self.set_offset,
             "temperature":       self.set_temperature,
@@ -1563,6 +1644,7 @@ class CameraController:
         props["binning"] = _num(CCD_BINNING)
         props["frame_type"] = _switch(CCD_FRAME_TYPE)
         out["properties"] = {k: v for k, v in props.items() if v is not None}
+        out["live_exposure"] = self.live_exposure()
         return out
 
     # ------------------------------------------------------- snapshot

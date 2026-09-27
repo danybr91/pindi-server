@@ -15,6 +15,12 @@ escribible tiene dos botones:
 - **captura**: guarda sus valores actuales en el perfil de captura. Se aplican
   antes de cada instantánea.
 
+Además, el botón ☀ de cada número escribible marca el **control de exposición
+en vivo**: el exposímetro lo usa en vez de `STREAMING_EXPOSURE`, que los drivers
+solo leen al arrancar el vídeo (cambiarla obliga a reiniciarlo). En ZWO es
+`CCD_CONTROLS` → `Exposure` (µs); las unidades dan igual, el exposímetro aprende
+cómo responde el brillo.
+
 Los perfiles se guardan por dispositivo en `data/settings.json`. Tras una
 instantánea, la app restaura cualquier propiedad que el driver haya cambiado
 al exponer. Si el driver se cae y indiserver lo relanza, la cámara se reconecta

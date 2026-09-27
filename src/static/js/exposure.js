@@ -10,10 +10,11 @@ import { $, api, store } from "./util.js";
 const PEAK_PERCENTILE = 0.999;
 // Por encima de esto se considera quemado: el JPEG rara vez llega al 255 exacto.
 const SATURATED_LEVEL = 98;
-// Tras cambiar la exposición el servidor reinicia el vídeo (~1 s) y aún
-// llegan frames con la anterior: no se vuelve a corregir hasta pasado este
-// tiempo más dos frames con la nueva exposición.
-const SETTLE_MS = 2500;
+// Tras cambiar la exposición de stream el servidor reinicia el vídeo (~0,6 s)
+// y aún llegan frames con la anterior: no se vuelve a corregir hasta pasado
+// este tiempo más dos frames con la nueva exposición. Un control en vivo se
+// aplica al momento: basta con esperar los frames que ya venían en camino.
+const SETTLE_MS = 2500, LIVE_SETTLE_MS = 1200;
 // Corrección máxima por paso (× o ÷): converge en pocos pasos sin oscilar.
 const MAX_STEP = 2;
 // Cambios menores que esto no se envían (evita retocar por ruido).
@@ -50,7 +51,7 @@ let _floor = 0, _ceil = Infinity;
 // Los avisos de un ajuste puntual caducan: pasado un rato ya no describen
 // lo que se ve. El de ajuste abandonado queda hasta el siguiente intento.
 const NOTE_MS = 6000;
-let _cam = null, _recording = false;
+let _cam = null, _recording = false, _ctlKey = "";
 // Última medida (para repintar mientras se arrastra) y arrastre en curso.
 let _level = null, _text = "", _drag = null;
 
@@ -59,6 +60,13 @@ let _level = null, _text = "", _drag = null;
 export function setState(cam, recording) {
   _cam = cam;
   _recording = !!(recording && recording.recording);
+  const ctl = control();
+  const key = ctl ? ctl.name + ":" + ctl.label : "";
+  if (key !== _ctlKey) {  // otro control: lo aprendido era del anterior
+    _ctlKey = key; resetProbe(); _k = K_DEFAULT;
+  }
+  $("expCtl").textContent = !ctl ? "–" : ctl.live ? ctl.label + " (en vivo)"
+    : "exposición de stream (reinicia el vídeo)";
 }
 
 // Se llama con cada histograma nuevo (null sin vídeo).
@@ -96,6 +104,22 @@ function describe(level) {
   return "en rango";
 }
 
+// Qué cambia la exposición: el control en vivo elegido en la pestaña INDI o,
+// si no hay (o el driver no lo expone ahora), STREAMING_EXPOSURE.
+function control() {
+  const live = _cam && _cam.live_exposure;
+  if (live && live.available) {
+    const frame = (_cam.properties && _cam.properties.stream_exposure || {}).value || 0.1;
+    // A 0, multiplicar no lo movería nunca: se parte del mínimo (o de 1).
+    const value = live.value > 0 ? live.value : live.min > 0 ? live.min : 1;
+    return { name: "live_exposure", label: live.label, live: true, value, min: live.min, max: live.max,
+             settleMs: LIVE_SETTLE_MS + 2000 * frame };
+  }
+  const p = _cam && _cam.properties && _cam.properties.stream_exposure;
+  return p ? { name: "stream_exposure", label: "STREAMING_EXPOSURE", live: false, value: p.value, min: p.min, max: p.max,
+               settleMs: SETTLE_MS + 2000 * p.value } : null;
+}
+
 function resetProbe() { _probe = null; _blind = 0; _floor = 0; _ceil = Infinity; }
 function setNote(text, ms = Infinity) { _note = text; _noteUntil = performance.now() + ms; }
 
@@ -114,11 +138,11 @@ function seek(level) {
 // una grabación: un cambio a mitad de un AVI estropea el apilado.
 function adjust(level, [lo, hi]) {
   const state = describe(level);
-  const prop = _cam && _cam.properties && _cam.properties.stream_exposure;
+  const prop = control();
   if (!prop || !_cam.streaming) return state;
   if (_recording) return state + " · ajuste en pausa (grabando)";
   const cur = +prop.value, inBand = level >= lo && level <= hi && level < SATURATED_LEVEL;
-  const settled = performance.now() - _lastChange >= SETTLE_MS + 2000 * cur;
+  const settled = performance.now() - _lastChange >= prop.settleMs;
   // La corrección anterior ya está aplicada (el driver tiene la exposición
   // pedida) y asentada: si el nivel apenas se ha movido, la imagen no
   // responde; si se ha movido, su respuesta afina k.
@@ -150,7 +174,8 @@ function adjust(level, [lo, hi]) {
   factor = Math.min(MAX_STEP, Math.max(1 / MAX_STEP, factor));
   let next = cur * factor;
   if ((next >= _ceil || next <= _floor) && _floor > 0 && isFinite(_ceil)) next = Math.sqrt(_floor * _ceil);
-  next = +Math.min(prop.max, Math.max(prop.min, next)).toPrecision(3);
+  if (prop.max > prop.min) next = Math.min(prop.max, Math.max(prop.min, next));
+  next = +next.toPrecision(3);
   if (Math.abs(next - cur) / cur < MIN_CHANGE) {
     if (level < lo && cur >= prop.max) return "exposición al máximo: sube el gain";
     if (level > hi && cur <= prop.min) return "exposición al mínimo: baja el gain";
@@ -158,8 +183,9 @@ function adjust(level, [lo, hi]) {
   }
   _lastChange = performance.now();
   _probe = { level, from: cur, exp: next };
-  api("POST", "/api/camera/property", { name: "stream_exposure", value: next }).catch(() => {});
-  return state + " · " + fmtExp(cur) + " → " + fmtExp(next);
+  api("POST", "/api/camera/property", { name: prop.name, value: next }).catch(() => {});
+  const fmt = prop.live ? v => String(+v.toPrecision(4)) : fmtExp;  // el control en vivo tiene sus unidades
+  return state + " · " + fmt(cur) + " → " + fmt(next);
 }
 
 function fmtExp(s) { return s >= 1 ? s + " s" : +(s * 1000).toPrecision(3) + " ms"; }

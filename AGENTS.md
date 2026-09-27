@@ -133,6 +133,11 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   atrás; `abort_snapshot()` cancela. `snapshot()` es la versión síncrona.
 - Ajustes guardados por dispositivo (`persist`, clave `camera:<device>`):
   exposiciones, gain, offset, binning; se re-aplican al conectar.
+- `STREAMING_EXPOSURE` solo la leen los drivers al arrancar el vídeo: `set_stream_exposure()`
+  reinicia el stream (pausa de 0,5 s, como Ekos). Exposición sin cortes: el usuario marca con ☀
+  en la pestaña INDI un control numérico del driver (`live_exposure`, persistido por dispositivo;
+  `PUT /api/camera/live-exposure`); el exposímetro lo usa en su lugar y `start_stream()` lo
+  re-aplica al arrancar.
 - Recorte del stream: `set_stream_roi(fx, fy, fw, fh)` en fracciones del frame visible →
   `CCD_STREAM_FRAME` en píxeles del sensor (`stream_frame()` en el estado).
 - Watchdog: si el stream no entrega frames en 5s (5s + exposición para el primero

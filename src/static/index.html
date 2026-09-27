@@ -113,6 +113,8 @@
             </div>
             <span class="val" id="expVal">–</span></div>
           <div class="msg" id="expState"></div>
+          <div class="row" title="Lo que cambia el exposímetro. Para cambiarla sin cortar el vídeo, marca con &#9728; el control de exposición del driver en la pestaña INDI">
+            <label>Control</label><span class="grow msg" id="expCtl">–</span></div>
           <div class="row"><label>Franja objetivo</label>
             <span class="grow" id="expBandTxt"></span>
             <label class="inline" title="Ajusta la exposición de stream para volver a la franja (nunca mientras se graba)">
@@ -213,7 +215,8 @@
         </div>
         <div class="msg" id="dynPresetHint" hidden>«vídeo» y «captura» guardan los valores actuales de
           la propiedad en el perfil de la cámara: se aplican al arrancar el video o antes de cada
-          instantánea. Otro clic los quita.</div>
+          instantánea. &#9728; marca el control del driver que cambia la exposición en vivo (el
+          exposímetro lo usa sin reiniciar el vídeo). Otro clic los quita.</div>
       </div>
       <div id="dynBody"></div>
       <div class="msg" id="dynEmpty" style="padding:0 14px" hidden>Sin propiedades.</div>

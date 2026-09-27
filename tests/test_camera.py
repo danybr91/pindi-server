@@ -309,6 +309,29 @@ def main():
     assert len(restarts) == 1, "el mismo valor no reinicia"
     cam.streaming = False
     print("OK: exposición de stream (reinicia el vídeo en marcha)")
+
+    # --- exposición en vivo: un control del driver elegido por el usuario ---
+    ctl = _prop("CCD_CONTROLS", "number", {"Gain": 50.0, "Exposure": 1000.0})
+    ctl.elements["Exposure"].attrs.update({"min": "32", "max": "2000000"})
+    indi.props["CCD_CONTROLS"] = ctl
+    assert cam.live_exposure() is None
+    for bad in (("CCD_EXPOSURE", "CCD_EXPOSURE_VALUE"), ("STREAMING_EXPOSURE", "STREAMING_EXPOSURE_VALUE"),
+                ("CCD_CONTROLS", "NoExiste"), ("NO_EXISTE", "x"), ("CONNECTION", "CONNECT")):
+        assert _try(lambda: cam.set_live_exposure_control(*bad)), bad
+    info = cam.set_live_exposure_control("CCD_CONTROLS", "Exposure")
+    assert info["available"] and info["value"] == 1000.0 and info["max"] == 2000000.0, info
+    assert cam.settings()["live_exposure"]["prop"] == "CCD_CONTROLS"
+    n = len(indi.sent)
+    cam.set_property_value("live_exposure", 10)  # por debajo del mínimo del driver
+    assert indi.sent[n:] == [("number", DEV, "CCD_CONTROLS", {"Exposure": 32.0})], indi.sent[n:]
+    assert ctl.value("Exposure") == 32.0
+    ctl.elements["Exposure"].value = 1000.0  # como si el driver la repusiera al arrancar el vídeo
+    n = len(indi.sent)
+    cam._reapply_live_exposure()
+    assert indi.sent[n:] == [("number", DEV, "CCD_CONTROLS", {"Exposure": 32.0})]
+    assert cam.set_live_exposure_control() is None and cam.live_exposure() is None
+    assert _try(lambda: cam.set_live_exposure(100)), "sin control elegido no hay exposición en vivo"
+    print("OK: exposición en vivo (control del driver)")
     print("OK: todos los tests de la cámara")
 
 

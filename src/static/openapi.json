@@ -177,6 +177,16 @@
         "responses": {"200": {"description": "{streaming: bool, target: obj|null}"}}
       }
     },
+    "/api/camera/live-exposure": {
+      "put": {
+        "summary": "Control de exposición en vivo",
+        "description": "Elige la propiedad numérica del driver que cambia la exposición sin reiniciar el vídeo (p. ej. CCD_CONTROLS/Exposure en ZWO). Sin prop, se quita y se vuelve a STREAMING_EXPOSURE. El valor se cambia con POST /api/camera/property {name: live_exposure, value}.",
+        "tags": ["Cámara"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+          "prop": {"type": "string"}, "elem": {"type": "string"}}}}}},
+        "responses": {"200": {"description": "{prop, elem, label, available, value, min, max} o null"}, "400": {"description": "No es un elemento numérico escribible, o lo gestiona la app"}}
+      }
+    },
     "/api/camera/roi": {
       "post": {
         "summary": "Recortar el stream (ROI)",

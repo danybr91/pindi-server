@@ -143,6 +143,12 @@ apila los mejores frames en el ordenador con
 Si un driver necesita ajustes propios para el vídeo o las capturas, se guardan
 en perfiles desde la pestaña INDI: ver [docs/drivers.md](docs/drivers.md).
 
+**Exposición sin cortes.** La exposición de vídeo estándar de INDI solo la leen
+los drivers al arrancar el vídeo, así que cambiarla lo corta ~0,6 s (Ekos hace
+lo mismo). Si tu driver tiene un control de exposición que se aplica al momento
+(en ZWO, `CCD_CONTROLS` → `Exposure`), márcalo con ☀ en la pestaña INDI: el
+exposímetro lo usará sin cortar el vídeo.
+
 ## Divulgación
 
 ![Página para el público: vídeo y ficha del objeto](docs/img/ver.png)

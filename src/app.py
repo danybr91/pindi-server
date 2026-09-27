@@ -623,7 +623,8 @@ def api_camera_presets():
         ``{"stream": {prop: {elem: valor}}, "snapshot": {...},
         "app_managed": [...]}``; las de ``app_managed`` no pueden ir en un perfil.
     """
-    return _json_ok(dict(cam.presets(), app_managed=sorted(camera.APP_MANAGED)))
+    return _json_ok(dict(cam.presets(), app_managed=sorted(camera.APP_MANAGED),
+                         live_exposure=cam.live_exposure()))
 
 
 @app.route("/api/camera/presets", methods=["PUT"])
@@ -650,7 +651,32 @@ def api_camera_presets_set():
         presets = cam.set_presets(payload)
     except camera.CameraError as exc:
         return _json_err(str(exc))
-    return _json_ok(dict(presets, app_managed=sorted(camera.APP_MANAGED)))
+    return _json_ok(dict(presets, app_managed=sorted(camera.APP_MANAGED),
+                         live_exposure=cam.live_exposure()))
+
+
+@app.route("/api/camera/live-exposure", methods=["PUT"])
+def api_camera_live_exposure():
+    """Elige el control del driver que cambia la exposición en vivo.
+
+    Body JSON
+    ---------
+    prop, elem : str
+        Propiedad y elemento numéricos del driver (p. ej. ``CCD_CONTROLS`` /
+        ``Exposure``). Sin ellos, se deja de usar y el exposímetro vuelve a
+        ``STREAMING_EXPOSURE`` (que reinicia el vídeo).
+
+    Returns
+    -------
+    JSON
+        El control elegido (``null`` si ninguno). Su valor se cambia con
+        ``POST /api/camera/property`` ``{"name": "live_exposure", "value": ...}``.
+    """
+    payload = request.get_json(silent=True) or {}
+    try:
+        return _json_ok(cam.set_live_exposure_control(payload.get("prop"), payload.get("elem")))
+    except camera.CameraError as exc:
+        return _json_err(str(exc))
 
 
 @app.route("/api/camera/stream/start", methods=["POST"])

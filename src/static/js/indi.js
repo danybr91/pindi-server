@@ -42,10 +42,22 @@ function sendDyn(prop, values) {
   api("POST", "/api/device/" + encodeURIComponent(device) + "/" + encodeURIComponent(prop.name), { values })
     .then(loadDyn).catch(e => alert(prop.name + ": " + e.message));
 }
+// Control de exposición en vivo (☀): un elemento numérico del driver que el
+// exposímetro usa en vez de STREAMING_EXPOSURE, sin reiniciar el vídeo.
+async function toggleLive(prop, elem) {
+  const cur = _presets && _presets.live_exposure;
+  const on = cur && cur.prop === prop && cur.elem === elem;
+  try {
+    await api("PUT", "/api/camera/live-exposure", on ? {} : { prop, elem });
+    _presets = await api("GET", "/api/camera/presets");
+    renderDyn();
+  } catch (e) { alert(e.message); }
+}
 async function togglePreset(mode, p) {
   const cur = (_dynData[$("dynDevice").value] || []).find(q => q.name === p.name) || p;
   const next = JSON.parse(JSON.stringify(_presets || {}));
   delete next.app_managed;
+  delete next.live_exposure;
   next[mode] = next[mode] || {};
   if (next[mode][p.name]) delete next[mode][p.name];
   else {
@@ -147,6 +159,9 @@ function buildDyn(device, props, filtering) {
       box.appendChild(sw);
     } else {
       const grid = document.createElement("div"); grid.className = "elems";
+      const liveable = dynIsCamera() && p.kind === "number" && p.perm === "rw" && !managed.includes(p.name)
+        && p.name !== "STREAMING_EXPOSURE";
+      if (liveable) grid.classList.add("live");
       Object.entries(p.elements).forEach(([n, e]) => {
         const l = document.createElement("span"); l.textContent = e.label || n; l.title = n;
         const cur = document.createElement("span"); cur.className = "cur"; cur.dataset.elem = n;
@@ -160,6 +175,12 @@ function buildDyn(device, props, filtering) {
           inp.addEventListener("keydown", ev => { if (ev.key === "Enter") box.querySelector(".send").click(); });
           grid.appendChild(inp);
         } else grid.appendChild(document.createElement("span"));
+        if (liveable) {
+          const b = document.createElement("button"); b.className = "pre live-exp"; b.dataset.elem = n;
+          b.textContent = "\u2600";
+          b.onclick = () => toggleLive(p.name, n);
+          grid.appendChild(b);
+        }
       });
       box.appendChild(grid);
       if (writable && p.kind !== "blob") {
@@ -187,7 +208,14 @@ function updateDynProp(p) {
   if (!box) return;
   const dot = box.querySelector(".dot");
   dot.className = "dot " + p.state; dot.title = p.state + (p.message ? " · " + p.message : "");
-  box.querySelectorAll(".pre").forEach(b => {
+  const live = _presets && _presets.live_exposure;
+  box.querySelectorAll(".live-exp").forEach(b => {
+    const on = !!live && live.prop === p.name && live.elem === b.dataset.elem;
+    b.classList.toggle("active", on);
+    b.title = on ? "Control de exposición en vivo del exposímetro (otro clic lo quita)"
+                 : "Usar este control para la exposición en vivo (exposímetro, sin reiniciar el vídeo)";
+  });
+  box.querySelectorAll(".pre:not(.live-exp)").forEach(b => {
     const saved = _presets && _presets[b.dataset.mode] && _presets[b.dataset.mode][p.name];
     b.classList.toggle("active", !!saved);
     b.title = saved ? "En el perfil: " + JSON.stringify(saved) : "Guardar los valores actuales en el perfil";
