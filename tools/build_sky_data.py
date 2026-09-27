@@ -8,9 +8,7 @@ Necesita internet; la app no. Se ejecuta a mano cuando se quiera actualizar:
   los que tienen nombre común y los de magnitud <= 11) y estrellas con nombre
   propio de HYG (magnitud < 5). Ambas bases son CC BY-SA 4.0.
 - ``ephemeris.json.gz``: posiciones geocéntricas astrométricas (J2000) del Sol,
-  la Luna y los planetas, de JPL Horizons. La app interpola entre filas: es más
-  exacto y más sencillo que calcular órbitas (con fórmulas aproximadas Saturno
-  se desviaba hasta 15').
+  la Luna y los planetas, de JPL Horizons. La app interpola entre filas.
 """
 
 import csv
