@@ -135,6 +135,17 @@ def stars():
 
 
 def horizons(code, step, start, stop):
+    """Tabla de posiciones de un cuerpo del sistema solar, de JPL Horizons.
+
+    Horizons es el servicio de efemérides del Jet Propulsion Laboratory
+    (NASA): da la posición de cualquier cuerpo del sistema solar en una fecha,
+    calculada con sus modelos de referencia. Sol, Luna y planetas no están en
+    el catálogo (se mueven), así que para apuntarles sin conexión la app
+    necesita sus posiciones precalculadas: se piden aquí, una fila cada
+    ``step`` entre ``start`` y ``stop``, y ``sky.py`` interpola entre filas.
+
+    Devuelve filas ``[AR°, Dec°, iluminación 0..1, distancia UA]``.
+    """
     params = {
         "format": "text", "COMMAND": "'%s'" % code, "EPHEM_TYPE": "OBSERVER", "CENTER": "'500@399'",
         "START_TIME": "'%s'" % start, "STOP_TIME": "'%s'" % stop, "STEP_SIZE": "'%s'" % step,
