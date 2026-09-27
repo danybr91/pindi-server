@@ -96,6 +96,12 @@
             <button id="recStop" class="danger" disabled title="Detener grabación">&#9632;</button>
             <span id="recDur" class="msg"></span>
           </div>
+          <div class="row" id="recBar" hidden>
+            <label style="min-width:0"><input type="checkbox" id="recAll"> Todo</label>
+            <span class="grow msg" id="recSel"></span>
+            <button id="recZip" title="Descargar en un ZIP">Descargar todo</button>
+            <button id="recDel" class="danger" disabled>Borrar</button>
+          </div>
           <div id="recList"></div>
         </div>
       </details>

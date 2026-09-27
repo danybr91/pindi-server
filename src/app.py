@@ -56,6 +56,7 @@ import os
 import signal
 import threading
 import time
+import zipfile
 
 import camera
 import config
@@ -1122,6 +1123,71 @@ def download_recording(name):
         return _json_err("Nombre inválido", 400)
     path = os.path.join(config.RECORDINGS_DIR, name)
     return send_file(path, as_attachment=True)
+
+
+class _ZipChunks:
+    """Destino de ``zipfile`` que acumula lo escrito para ir enviándolo."""
+
+    def __init__(self):
+        self.parts = []
+
+    def write(self, data):
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def take(self):
+        data, self.parts = b"".join(self.parts), []
+        return data
+
+
+@app.route("/recordings.zip")
+def download_recordings_zip():
+    """Descarga varias grabaciones en un ZIP.
+
+    Parameters (query string)
+    -------------------------
+    name : str, repetible
+        Archivos a incluir. Sin ninguno, van todos.
+
+    Returns
+    -------
+    Response
+        ZIP sin compresión, generado mientras se envía.
+
+    Notes
+    -----
+    Los AVI ya van en JPEG: comprimir apenas ahorraría y gastaría la CPU de la
+    Pi. El ZIP se escribe por trozos de 1 MB mientras se envía, así que un
+    vídeo de varios cientos de MB no se carga entero en memoria.
+    """
+    available = {f["name"] for f in rec.list_recordings()}
+    wanted = request.args.getlist("name") or sorted(available)
+    # Solo nombres de la lista: sin rutas, no hay path traversal posible.
+    names = [n for n in wanted if n in available]
+    if not names:
+        return _json_err("No hay archivos que descargar", 404)
+
+    def gen():
+        out = _ZipChunks()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+            for name in names:
+                path = os.path.join(config.RECORDINGS_DIR, name)
+                info = zipfile.ZipInfo.from_file(path, arcname=name)
+                with open(path, "rb") as src, zf.open(info, "w", force_zip64=True) as dst:
+                    while True:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        yield out.take()
+        yield out.take()
+
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    return Response(gen(), mimetype="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="capturas_%s.zip"' % stamp})
 
 
 # ------------------------------------------------------------------- logs

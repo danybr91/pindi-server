@@ -86,21 +86,60 @@ $("recStop").onclick = act(async () => {
   $("recDur").textContent = "Guardado: " + fmtDur(info.duration) + " · " + info.frames + " frames";
 }, $("recDur"));
 
+// Selección de archivos: se conserva aunque la lista se vuelva a pintar (el
+// servidor la reenvía por SSE cada vez que cambia).
+const _selected = new Set();
+let _files = [];
+function updateRecBar() {
+  const n = _selected.size;
+  $("recBar").hidden = !_files.length;
+  $("recAll").checked = n > 0 && n === _files.length;
+  $("recAll").indeterminate = n > 0 && n < _files.length;
+  $("recSel").textContent = n ? n + " de " + _files.length : "";
+  $("recZip").textContent = n ? "Descargar (" + n + ")" : "Descargar todo";
+  $("recDel").disabled = !n;
+  $("recDel").textContent = n ? "Borrar (" + n + ")" : "Borrar";
+}
+$("recAll").onchange = () => {
+  _selected.clear();
+  if ($("recAll").checked) _files.forEach(f => _selected.add(f.name));
+  $("recList").querySelectorAll("input[type=checkbox]").forEach(c => c.checked = $("recAll").checked);
+  updateRecBar();
+};
+// Sin selección se descargan todos. Un único ZIP: el navegador bloquea
+// muchas descargas seguidas.
+$("recZip").onclick = () => {
+  location.href = "/recordings.zip" + (_selected.size
+    ? "?" + [..._selected].map(n => "name=" + encodeURIComponent(n)).join("&") : "");
+};
+$("recDel").onclick = async () => {
+  const names = [..._selected];
+  if (!confirm("¿Borrar " + names.length + " archivo(s)?\n\n" + names.join("\n"))) return;
+  for (const name of names) {
+    try { await api("DELETE", "/api/recordings/" + encodeURIComponent(name)); _selected.delete(name); }
+    catch (e) { alert(name + ": " + e.message); break; }
+  }
+  updateRecBar();
+};
+
 export function renderRecordings(files) {
+  _files = files;
+  const names = new Set(files.map(f => f.name));
+  [..._selected].forEach(n => { if (!names.has(n)) _selected.delete(n); });
   const list = $("recList"); list.innerHTML = "";
   files.slice().sort((a, b) => b.mtime - a.mtime).forEach(f => {
     const d = document.createElement("div");
-    d.innerHTML = "<a download></a><span class='grow'></span><span></span><button class='danger'>Borrar</button>";
+    d.innerHTML = "<input type='checkbox'><a download></a><span class='grow'></span><span></span>";
+    const box = d.querySelector("input");
+    box.checked = _selected.has(f.name);
+    box.onchange = () => { if (box.checked) _selected.add(f.name); else _selected.delete(f.name); updateRecBar(); };
     const a = d.querySelector("a");
     a.href = "/recordings/" + encodeURIComponent(f.name); a.textContent = f.name;
     d.querySelector("span:not(.grow)").textContent = fmtBytes(f.size);
-    d.querySelector("button").onclick = async () => {
-      if (!confirm("¿Borrar " + f.name + "?")) return;
-      try { await api("DELETE", "/api/recordings/" + encodeURIComponent(f.name)); } catch (e) { alert(e.message); }
-    };
     list.appendChild(d);
   });
   $("recCount").textContent = files.length ? files.length : "";
+  updateRecBar();
 }
 
 // ------------------------------------------------------------------ estado

@@ -112,6 +112,21 @@ def main():
     resp.close()
     print("OK: /api/events")
 
+    # descarga de varias grabaciones en un ZIP (sin selección: todas)
+    import io
+    import zipfile
+    import config
+    for name, data in (("a.avi", b"RIFF" + b"x" * 3000000), ("b.fits", b"SIMPLE")):
+        with open(os.path.join(config.RECORDINGS_DIR, name), "wb") as fh:
+            fh.write(data)
+    zf = zipfile.ZipFile(io.BytesIO(client.get("/recordings.zip").get_data()))
+    assert sorted(zf.namelist()) == ["a.avi", "b.fits"], zf.namelist()
+    assert zf.read("a.avi")[:4] == b"RIFF" and len(zf.read("a.avi")) == 3000004
+    zf = zipfile.ZipFile(io.BytesIO(client.get("/recordings.zip?name=b.fits").get_data()))
+    assert zf.namelist() == ["b.fits"]
+    assert client.get("/recordings.zip?name=../config.py").status_code == 404
+    print("OK: /recordings.zip")
+
     # interfaz: la página, su CSS y todos los módulos JS que importa responden
     import re
     html = client.get("/").get_data(as_text=True)

@@ -680,4 +680,5 @@ class RecordingManager:
         if not os.path.isfile(path) or not name.lower().endswith(LISTED_EXTS):
             raise FileNotFoundError(name)
         os.remove(path)
+        logger.info("Grabación borrada: %s", name)
         return True
