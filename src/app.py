@@ -60,6 +60,7 @@ import time
 import camera
 import config
 import log
+import sky
 from indi import INDIClient
 from recording import RecordingManager
 from telescope import TelescopeController, TelescopeError, has_telescope_props
@@ -989,6 +990,45 @@ def api_telescope_tracking():
     except TelescopeError as exc:
         return _json_err(str(exc))
     return _json_ok()
+
+
+# -------------------------------------------------------------------- cielo
+# Todo sin conexión: catálogo y efeméride incluidos en src/skydata/.
+
+@app.route("/api/sky/search")
+def api_sky_search():
+    """Busca objetos por nombre: planetas, Luna, Sol y catálogo (Messier, NGC,
+    IC, estrellas con nombre).
+
+    Parameters (query string)
+    -------------------------
+    q : str
+        Texto a buscar ("M42", "ngc 7000", "orion", "jup"...).
+
+    Returns
+    -------
+    JSON
+        ``{"results": [obj, ...], "site": bool}``. Cada objeto trae ``ra``/``dec``
+        de la fecha (listos para el goto), ``type``, ``mag``/``size`` o
+        ``diameter``/``illuminated``, y ``alt``/``az`` si la montura sabe dónde
+        está (``site``).
+    """
+    site = tel.site()
+    try:
+        results = sky.search(request.args.get("q", ""), site=site)
+    except sky.SkyError as exc:
+        return _json_err(str(exc))
+    return _json_ok({"results": results, "site": site is not None})
+
+
+@app.route("/api/sky/solar-system")
+def api_sky_solar_system():
+    """Posición actual del Sol, la Luna y los planetas (mismo formato que la búsqueda)."""
+    site = tel.site()
+    try:
+        return _json_ok({"results": sky.solar_system(site=site), "site": site is not None})
+    except sky.SkyError as exc:
+        return _json_err(str(exc))
 
 
 # ---------------------------------------------------------------- grabación

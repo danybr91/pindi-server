@@ -195,8 +195,16 @@ una exposición no da frames (el watchdog lo reinicia a los pocos segundos).
 - Velocidad: `TELESCOPE_SLEW_RATE` (GUIDE/CENTERING/FIND/MAX), sincronizada
   con la montura.
 - **Goto**: `EQUATORIAL_EOD_COORD`. Acepta `05:35:17` / `-05:23:28` o
-  decimales, y un catálogo de objetos Messier y estrellas brillantes (J2000,
-  precesados a la fecha).
+  decimales, o un objeto elegido con:
+  - **Sistema solar**: un botón por cuerpo con su altitud actual (atenuado si
+    está bajo el horizonte). El Sol pide confirmación: sin filtro solar
+    destruye la cámara.
+  - **Buscador**: Messier, NGC/IC, estrellas con nombre y planetas, en español
+    o inglés ("Júpiter", "m 42", "orion", "Vega").
+
+  Todo funciona **sin internet** (ver [Datos del cielo](#datos-del-cielo)). Para
+  la Luna conviene elegir `TRACK_LUNAR` en `TELESCOPE_TRACK_MODE` (pestaña INDI),
+  si la montura lo tiene.
 - Posición RA/Dec y Alt/Az (de `HORIZONTAL_COORD` o calculada con
   `GEOGRAPHIC_COORD`); aviso mientras hay un goto en curso.
 - **Tracking**: `TELESCOPE_TRACK_STATE`. **Abortar**: `TELESCOPE_ABORT_MOTION`.
@@ -207,6 +215,21 @@ Pestaña genérica para cualquier driver: propiedades agrupadas como en el drive
 propiedades; con un filtro se abren todos), un control por elemento, estado en color (Idle/Ok/Busy/Alert), solo lectura
 desactivada y filtro por nombre. En la cámara activa, los botones «vídeo» y
 «captura» de cada propiedad la añaden o quitan de los perfiles.
+
+### Datos del cielo
+Van incluidos en `src/skydata/` y la app no necesita internet:
+
+- `catalog.json`: OpenNGC (todos los Messier, objetos con nombre común y los de
+  magnitud ≤ 11) y estrellas con nombre propio de HYG (magnitud < 5). Ambas
+  bases son [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/):
+  [OpenNGC](https://github.com/mattiaverga/OpenNGC),
+  [HYG](https://github.com/astronexus/HYG-Database).
+- `ephemeris.json.gz`: Sol, Luna y planetas de
+  [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/), 2025-2050, interpolados
+  (< 1" de error). La app precesa a la fecha y corrige la paralaje de la Luna
+  (hasta 1°) con la ubicación de la montura (`GEOGRAPHIC_COORD`).
+
+Para regenerarlos (con internet): `python3 tools/build_sky_data.py`.
 
 ### Acceso
 Por defecto la API es abierta (red local de confianza). Con
@@ -263,6 +286,8 @@ src/                  código de la aplicación
   camera.py           control de la cámara CCD por INDI (stream por BLOB)
   telescope.py        control de la montura por INDI
   recording.py        grabación AVI/MJPEG sin dependencias
+  sky.py              catálogo y posiciones del sistema solar (sin conexión)
+  skydata/            catálogo y efeméride incluidos
   log.py              logging (consola, fichero y buffer para la web)
   static/index.html   interfaz web (español, sin build): marcado de las pestañas
   static/css/         estilos
@@ -270,5 +295,6 @@ src/                  código de la aplicación
                       indi, video (vídeo, zoom, filtros, histograma), log, util
 docker/               entrypoint.py (PID 1 del contenedor) y gsc (catálogo sintético)
 tests/                pruebas unitarias e integración
+tools/                build_sky_data.py: regenera src/skydata (necesita internet)
 data/ recordings/ logs/   datos de ejecución (en la raíz, fuera de git)
 ```

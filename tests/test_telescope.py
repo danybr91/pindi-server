@@ -108,7 +108,8 @@ def main():
     import time
 
     import config
-    from telescope import TelescopeController, _alt_az, _fmt_dec, _fmt_ra
+    from sky import alt_az as _alt_az
+    from telescope import TelescopeController, _fmt_dec, _fmt_ra
 
     indi, dev = _mkindi()
     tel = TelescopeController(indi, device=dev)

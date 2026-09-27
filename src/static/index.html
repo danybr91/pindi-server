@@ -154,7 +154,11 @@
       <details class="group" data-key="tel-goto" open>
         <summary>Goto</summary>
         <div class="group-body">
-          <div class="row"><select id="gotoObj" style="flex:1"><option value="">— objeto —</option></select></div>
+          <div class="chips" id="solarBar"></div>
+          <div class="row"><input type="search" id="gotoSearch" style="flex:1"
+            placeholder="Buscar: Júpiter, M42, NGC 7000, Vega…" autocomplete="off"></div>
+          <div class="results" id="gotoResults"></div>
+          <div class="msg" id="gotoInfo"></div>
           <div class="row"><label style="min-width:40px">RA</label>
             <input type="text" id="gotoRa" placeholder="05:35:17 o 5.588" style="flex:1">
             <label style="min-width:30px">DEC</label>

@@ -35,6 +35,8 @@ desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
 | `src/persist.py` | Ajustes del usuario en `DATA_DIR/settings.json` (escritura atómica). |
 | `src/camera.py` | `CameraController`: conexión, streaming (BLOB CCD1), ajustes, snapshot FITS, watchdog de stream. |
 | `src/telescope.py` | `TelescopeController`: conexión, movimiento, slew rate, goto RA/DEC, tracking. |
+| `src/sky.py` | Sin conexión: búsqueda en el catálogo y posiciones de Sol/Luna/planetas (efeméride JPL tabulada e interpolada), precesión J2000→fecha, paralaje lunar, alt/az. |
+| `src/skydata/` | Datos incluidos (`catalog.json`, `ephemeris.json.gz`), generados por `tools/build_sky_data.py`. No editar a mano. |
 | `src/recording.py` | `AVIRecorder` (RIFF puro, sin ffmpeg) + `RecordingManager`. |
 | `src/log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
 | `docker/entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
@@ -69,6 +71,7 @@ python3 tests/test_camera.py
 python3 tests/test_telescope.py
 python3 tests/test_avi_writer.py
 python3 tests/test_smoke_app.py
+python3 tests/test_sky.py
 
 # Test de integración (necesita indiserver corriendo)
 python3 tests/test_integration.py
@@ -147,7 +150,8 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
 ### TelescopeController (telescope.py)
 - Paro de seguridad: `move()` hay que repetirlo (<`TELESCOPE_MOTION_TIMEOUT`); un hilo
   para la montura si no llega el latido. Repetir la misma dirección no reenvía a INDI.
-- Alt/Az: `HORIZONTAL_COORD` si existe; si no, calculado con `GEOGRAPHIC_COORD`.
+- Alt/Az: `HORIZONTAL_COORD` si existe; si no, calculado con `GEOGRAPHIC_COORD`
+  (`site()`; LAT=LONG=0 se trata como "sin ubicación").
 - Resolución flexible de nombres de elementos INDI (estándar, sufijos, etiquetas).
 - Tasas de slew: normaliza a rango ordinal (GUIDE=1, CENTERING=2, FIND=3, MAX=4).
 

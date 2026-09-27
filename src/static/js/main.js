@@ -26,6 +26,7 @@ function showTab(name) {
   // Soltar la cruceta si se cambia de pestaña con un botón pulsado.
   if (name !== "telescope") telescope.telStopMove();
   if (name === "indi") indi.loadDyn();
+  if (name === "telescope") telescope.activate();
 }
 tabs.forEach((t, i) => {
   t.onclick = () => showTab(t.dataset.tab);

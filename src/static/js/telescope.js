@@ -1,5 +1,5 @@
 // Pestaña Telescopio: cruceta con paro de seguridad, velocidad, tracking y goto.
-import { $, api, act, fillSelect, setBadge } from "./util.js";
+import { $, api, act, deb, fillSelect, setBadge } from "./util.js";
 
 let _tel = null;
 
@@ -36,7 +36,7 @@ $("rate").onchange = () => api("POST", "/api/telescope/rate", { rate: $("rate").
 $("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_tel && _tel.tracking === "On") }).catch(() => {});
 $("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
 
-// ---- goto: sexagesimal o decimal, y catálogo de objetos (J2000) ----
+// ---- goto: coordenadas sexagesimales o decimales ----
 function parseAngle(text) {
   const t = String(text).trim().replace(/[hdms°'"]/gi, " ").trim();
   if (!t) return NaN;
@@ -46,47 +46,67 @@ function parseAngle(text) {
   const v = parts[0] + (parts[1] || 0) / 60 + (parts[2] || 0) / 3600;
   return neg ? -v : v;
 }
-const CATALOG = [
-  ["M1 Nebulosa del Cangrejo", 5.5755, 22.015], ["M3 Cúmulo globular", 13.7034, 28.377],
-  ["M8 Nebulosa de la Laguna", 18.0605, -24.387], ["M13 Cúmulo de Hércules", 16.6948, 36.461],
-  ["M16 Nebulosa del Águila", 18.3129, -13.791], ["M17 Nebulosa Omega", 18.3471, -16.172],
-  ["M20 Nebulosa Trífida", 18.0433, -23.030], ["M22 Cúmulo globular", 18.6066, -23.905],
-  ["M27 Nebulosa Dumbbell", 19.9934, 22.721], ["M31 Galaxia de Andrómeda", 0.7123, 41.269],
-  ["M33 Galaxia del Triángulo", 1.5641, 30.660], ["M35 Cúmulo abierto", 6.1483, 24.333],
-  ["M42 Nebulosa de Orión", 5.5881, -5.391], ["M44 El Pesebre", 8.6700, 19.667],
-  ["M45 Pléyades", 3.7833, 24.117], ["M51 Galaxia del Remolino", 13.4983, 47.195],
-  ["M57 Nebulosa del Anillo", 18.8932, 33.029], ["M81 Galaxia de Bode", 9.9259, 69.065],
-  ["M82 Galaxia del Cigarro", 9.9319, 69.680], ["M92 Cúmulo globular", 17.2854, 43.136],
-  ["M97 Nebulosa del Búho", 11.2466, 55.019], ["M101 Galaxia del Molinete", 14.0535, 54.349],
-  ["M104 Galaxia del Sombrero", 12.6664, -11.623], ["NGC 869/884 Doble cúmulo", 2.3192, 57.133],
-  ["Albireo", 19.5120, 27.960], ["Aldebarán", 4.5987, 16.509], ["Altair", 19.8464, 8.868],
-  ["Antares", 16.4901, -26.432], ["Arturo", 14.2610, 19.182], ["Betelgeuse", 5.9195, 7.407],
-  ["Capella", 5.2782, 45.998], ["Deneb", 20.6905, 45.280], ["Espiga", 13.4199, -11.161],
-  ["Mizar", 13.3988, 54.925], ["Polaris", 2.5303, 89.264], ["Pólux", 7.7553, 28.026],
-  ["Proción", 7.6550, 5.225], ["Régulo", 10.1395, 11.967], ["Rigel", 5.2423, -8.202],
-  ["Sirio", 6.7525, -16.716], ["Vega", 18.6156, 38.784],
-];
-// La montura trabaja en coordenadas de la fecha (EOD): precesión aproximada desde J2000.
-function precess(raH, decD) {
-  const years = (Date.now() - Date.UTC(2000, 0, 1, 12)) / 31557600000;
-  const ra = raH * Math.PI / 12, dec = decD * Math.PI / 180;
-  const dRaSec = (3.075 + 1.336 * Math.sin(ra) * Math.tan(dec)) * years;
-  const dDecArcsec = 20.04 * Math.cos(ra) * years;
-  return [((raH + dRaSec / 3600) % 24 + 24) % 24, Math.max(-90, Math.min(90, decD + dDecArcsec / 3600))];
-}
 function fmtSexa(v, hours) {
   const sign = v < 0 ? "-" : (hours ? "" : "+"); v = Math.abs(v);
   let d = Math.floor(v), m = Math.floor((v - d) * 60), s = Math.round(((v - d) * 60 - m) * 60);
   if (s === 60) { s = 0; m++; } if (m === 60) { m = 0; d++; }
   return sign + String(d).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
 }
-CATALOG.forEach(([name], i) => $("gotoObj").add(new Option(name, i)));
-$("gotoObj").onchange = () => {
-  if ($("gotoObj").value === "") return;
-  const [, ra, dec] = CATALOG[+$("gotoObj").value];
-  const [r, d] = precess(ra, dec);
-  $("gotoRa").value = fmtSexa(r, true); $("gotoDec").value = fmtSexa(d, false);
-};
+// ---- objetos: sistema solar y catálogo, sin conexión (src/skydata/) ----
+// El servidor da AR/Dec de la fecha, listas para la montura (precesión y, en la
+// Luna, paralaje incluidas). Al elegir un objeto se rellenan los campos.
+const fmtAlt = o => o.alt == null ? "" : o.alt.toFixed(0) + "°";
+function describe(o) {
+  const parts = [o.type];
+  if (o.mag != null) parts.push("mag " + o.mag);
+  if (o.diameter != null) parts.push(o.diameter >= 60 ? (o.diameter / 60).toFixed(1) + "′" : o.diameter + "″");
+  if (o.illuminated != null && o.body !== "sun") parts.push(Math.round(o.illuminated * 100) + " % iluminado");
+  if (o.alt != null) parts.push("alt " + fmtAlt(o) + (o.alt < 0 ? " (bajo el horizonte)" : ""));
+  return parts.join(" · ");
+}
+function selectObject(o) {
+  if (o.body === "sun" && !confirm("⚠ Apuntar al Sol sin un filtro solar homologado delante del tubo " +
+      "destruye la cámara y puede causar ceguera. ¿Continuar?")) return;
+  $("gotoRa").value = fmtSexa(o.ra, true); $("gotoDec").value = fmtSexa(o.dec, false);
+  $("gotoInfo").textContent = o.name + " · " + describe(o);
+  $("gotoInfo").classList.toggle("err", o.alt != null && o.alt < 0);
+  $("gotoMsg").textContent = "";
+}
+function renderSolar(list) {
+  const bar = $("solarBar"); bar.innerHTML = "";
+  list.forEach(o => {
+    const b = document.createElement("button");
+    b.textContent = (o.body === "sun" ? "⚠ " : "") + o.name + (o.alt != null ? " " + fmtAlt(o) : "");
+    b.title = describe(o);
+    b.classList.toggle("low", o.alt != null && o.alt < 0);
+    b.onclick = () => selectObject(o);
+    bar.appendChild(b);
+  });
+}
+async function loadSolar() {
+  if ($("tab-telescope").hidden) return;
+  try { renderSolar((await api("GET", "/api/sky/solar-system")).results); } catch (e) {}
+}
+export function activate() { loadSolar(); }
+setInterval(loadSolar, 60000);  // los planetas se mueven despacio
+$("gotoSearch").oninput = deb(async () => {
+  const q = $("gotoSearch").value.trim(), box = $("gotoResults");
+  if (!q) { box.innerHTML = ""; return; }
+  let res = [];
+  try { res = (await api("GET", "/api/sky/search?q=" + encodeURIComponent(q))).results; } catch (e) {}
+  box.innerHTML = "";
+  if (!res.length) { box.innerHTML = "<div class='low'>Sin resultados</div>"; return; }
+  res.forEach(o => {
+    const d = document.createElement("div");
+    d.innerHTML = "<span></span><span class='grow'></span><span></span>";
+    d.children[0].textContent = o.name + (o.names && o.names[1] ? " · " + o.names.slice(1, 3).join(", ") : "");
+    d.children[1].textContent = o.type;
+    d.children[2].textContent = fmtAlt(o);
+    d.classList.toggle("low", o.alt != null && o.alt < 0);
+    d.onclick = () => { selectObject(o); box.innerHTML = ""; $("gotoSearch").value = o.name; };
+    box.appendChild(d);
+  });
+}, 250);
 $("gotoBtn").onclick = act(async () => {
   const ra = parseAngle($("gotoRa").value), dec = parseAngle($("gotoDec").value);
   if (!(ra >= 0 && ra < 24) || !(dec >= -90 && dec <= 90)) throw new Error("RA 0–24 h y DEC ±90° (decimal o HH:MM:SS)");

@@ -86,6 +86,7 @@ import time
 
 import config
 import persist
+import sky
 from indi import TELESCOPE_INTERFACE, driver_interface
 from log import get_logger
 
@@ -374,29 +375,6 @@ def _fmt_dec(deg):
     s = (deg - d - m / 60.0) * 3600
     s = int(round(s)) % 60
     return "%s%02d:%02d:%02d" % (sign, d, m, s)
-
-
-def _alt_az(ra_hours, dec_deg, lat_deg, lon_deg, t=None):
-    """Altitud y azimut (grados, azimut desde el norte hacia el este).
-
-    Usa el tiempo sidéreo medio de Greenwich; la precisión (~0.1°) es de
-    sobra para orientarse en la interfaz.
-
-    Examples
-    --------
-    >>> alt, az = _alt_az(0.0, 90.0, 40.0, 0.0)  # la polar
-    >>> round(alt, 6), round(az) % 360
-    (40.0, 0)
-    """
-    t = time.time() if t is None else t
-    jd = t / 86400.0 + 2440587.5
-    gmst = 280.46061837 + 360.98564736629 * (jd - 2451545.0)
-    ha = math.radians((gmst + lon_deg - ra_hours * 15.0) % 360.0)
-    dec, lat = math.radians(dec_deg), math.radians(lat_deg)
-    alt = math.asin(math.sin(dec) * math.sin(lat) + math.cos(dec) * math.cos(lat) * math.cos(ha))
-    az = math.atan2(-math.cos(dec) * math.sin(ha),
-                    math.sin(dec) * math.cos(lat) - math.cos(dec) * math.sin(lat) * math.cos(ha))
-    return math.degrees(alt), math.degrees(az) % 360.0
 
 
 class TelescopeError(Exception):
@@ -888,6 +866,18 @@ class TelescopeController:
             return None
         return "On" if prop.switch(TRACK_ON_ELEM) else "Off"
 
+    def site(self):
+        """Ubicación del observador según la montura: (latitud, longitud este) o None.
+
+        LAT=LONG=0 es la ubicación por defecto de INDI (sin configurar): con
+        ella todo lo calculado (alt/az, paralaje de la Luna) sería falso.
+        """
+        geo = self.indi.get_property(self.device, GEOGRAPHIC)
+        if geo is None or geo.value("LAT") is None or geo.value("LONG") is None:
+            return None
+        lat, lon = geo.value("LAT"), geo.value("LONG")
+        return None if (lat, lon) == (0.0, 0.0) else (lat, lon)
+
     def position(self):
         """Devuelve la posición actual de la montura en coordenadas celestes.
 
@@ -922,14 +912,11 @@ class TelescopeController:
             return None
         alt = az = None
         hor = self.indi.get_property(self.device, HORIZONTAL)
-        geo = self.indi.get_property(self.device, GEOGRAPHIC)
+        site = self.site()
         if hor is not None and hor.value("ALT") is not None:
             alt, az = hor.value("ALT"), hor.value("AZ")
-        # LAT=LONG=0 es la ubicación por defecto de INDI (sin configurar): con
-        # ella el alt/az calculado sería falso, mejor no mostrar nada.
-        elif geo is not None and geo.value("LAT") is not None and geo.value("LONG") is not None \
-                and (geo.value("LAT"), geo.value("LONG")) != (0.0, 0.0):
-            alt, az = _alt_az(ra, dec, geo.value("LAT"), geo.value("LONG"))
+        elif site:
+            alt, az = sky.alt_az(ra, dec, *site)
         return {
             "ra_hours": ra,
             "dec_degrees": dec,

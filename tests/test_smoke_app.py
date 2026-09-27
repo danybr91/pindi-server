@@ -28,6 +28,7 @@ def main():
                  "/api/logs", "/api/camera/status", "/api/camera/settings",
                  "/api/camera/snapshot", "/api/camera/stream/start", "/api/camera/stream/stop",
                  "/api/telescope/status", "/api/telescope/position", "/api/telescope/goto",
+                 "/api/sky/search", "/api/sky/solar-system",
                  "/api/record/start", "/recordings/<name>", "/api/device/<device>/<propname>"]:
         assert want in rules, (want, rules)
     print("OK: todas las rutas registradas")
@@ -35,6 +36,7 @@ def main():
     for url, code in {"/": 200, "/api/status": 200, "/api/devices": 200,
                       "/api/camera/status": 200, "/api/telescope/status": 200,
                       "/api/recordings": 200, "/api/logs": 200,
+                      "/api/sky/search?q=m42": 200, "/api/sky/solar-system": 200,
                       "/api/telescope/position": 400, "/api/camera/settings": 405}.items():
         r = client.get(url)
         assert r.status_code == code, (url, r.status_code)

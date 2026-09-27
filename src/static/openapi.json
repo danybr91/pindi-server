@@ -151,6 +151,23 @@
         "responses": {"200": {"description": "Ajustes aplicados"}, "400": {"description": "Error"}}
       }
     },
+    "/api/sky/search": {
+      "get": {
+        "summary": "Buscar objetos (sin conexión)",
+        "description": "Planetas, Luna, Sol y catálogo incluido (Messier, NGC/IC de OpenNGC, estrellas con nombre de HYG). ra/dec son de la fecha, listas para /api/telescope/goto; alt/az solo si la montura tiene ubicación.",
+        "tags": ["Cielo"],
+        "parameters": [{"name": "q", "in": "query", "required": true, "schema": {"type": "string"}, "example": "M42"}],
+        "responses": {"200": {"description": "{results: [...], site: bool}"}}
+      }
+    },
+    "/api/sky/solar-system": {
+      "get": {
+        "summary": "Posición actual del Sol, la Luna y los planetas",
+        "description": "Efeméride de JPL Horizons incluida (2025-2050). La Luna con paralaje si la montura tiene ubicación.",
+        "tags": ["Cielo"],
+        "responses": {"200": {"description": "{results: [...], site: bool}"}}
+      }
+    },
     "/api/camera/presets": {
       "get": {
         "summary": "Perfiles de propiedades INDI de la cámara activa",
