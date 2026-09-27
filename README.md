@@ -122,6 +122,11 @@ también aceptan `INDI_HOST` / `INDI_PORT` (usados en Docker).
 
 ## Uso
 
+El panel lateral tiene tres pestañas (**Cámara**, **Telescopio** e **INDI**), cada
+una con sus grupos desplegables; la pestaña y los grupos abiertos se recuerdan
+en el navegador. Un punto en la pestaña indica el estado de la cámara y del
+telescopio (verde conectado, amarillo grabando/exponiendo o moviéndose).
+
 La web recibe el estado por un único canal de eventos (`/api/events`, SSE): no
 hace sondeos periódicos. Los ajustes elegidos (dispositivos, exposiciones, gain,
 offset, binning, velocidad del telescopio) se guardan en `data/settings.json` y
@@ -141,7 +146,7 @@ se re-aplican al conectar.
 
 ### Perfiles de vídeo y captura
 La app solo usa propiedades INDI estándar. Si un driver necesita las suyas
-propias para el vídeo o para las instantáneas, en el panel **Propiedades INDI**
+propias para el vídeo o para las instantáneas, en la pestaña **INDI**
 de la cámara cada propiedad tiene los botones «vídeo» y «captura»: guardan sus
 valores actuales en el perfil de ese modo (por dispositivo, en `data/`) y se
 aplican al arrancar el vídeo o antes de cada instantánea.
@@ -196,9 +201,10 @@ una exposición no da frames (el watchdog lo reinicia a los pocos segundos).
   `GEOGRAPHIC_COORD`); aviso mientras hay un goto en curso.
 - **Tracking**: `TELESCOPE_TRACK_STATE`. **Abortar**: `TELESCOPE_ABORT_MOTION`.
 
-### Propiedades INDI
-Panel genérico para cualquier driver: propiedades agrupadas como en el driver,
-un control por elemento, estado en color (Idle/Ok/Busy/Alert), solo lectura
+### INDI
+Pestaña genérica para cualquier driver: propiedades agrupadas como en el driver
+(cada grupo es desplegable y su punto muestra el peor estado de sus
+propiedades; con un filtro se abren todos), un control por elemento, estado en color (Idle/Ok/Busy/Alert), solo lectura
 desactivada y filtro por nombre. En la cámara activa, los botones «vídeo» y
 «captura» de cada propiedad la añaden o quitan de los perfiles.
 
@@ -256,6 +262,9 @@ indi.py           cliente INDI en Python puro (TCP + XML expat)
 camera.py         control de la cámara CCD por INDI (stream por BLOB)
 telescope.py      control de la montura por INDI
 recording.py      grabación AVI/MJPEG sin dependencias
-static/index.html interfaz web (español, sin build)
+static/index.html interfaz web (español, sin build): marcado de las pestañas
+static/css/        estilos
+static/js/         módulos ES: main (pestañas y eventos), camera, telescope,
+                  indi, video (vídeo, zoom, filtros, histograma), log, util
 tests/            pruebas unitarias e integración
 ```

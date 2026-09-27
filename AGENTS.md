@@ -35,7 +35,9 @@ Navegador ──► Flask (app.py) ──► INDIClient (indi.py) ──► indi
 | `log.py` | Logging: consola + archivo rotatorio + buffer en memoria (para panel web). |
 | `entrypoint.py` | PID 1 wrapper para servicios Docker (reenvía SIGTERM/SIGINT). |
 | `gsc` | Script shell/awk: shim sintético del catálogo de estrellas `gsc` para simuladores INDI. |
-| `static/index.html` | Interfaz web (español, vanilla JS, sin build). Estado por SSE (`/api/events`); video: `<img>` + long-polling de `/stream/frame?next=1`. |
+| `static/index.html` | Interfaz web (español, sin build): solo marcado. Pestañas Cámara / Telescopio / INDI con grupos `<details>`. |
+| `static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
+| `static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `log.js`; `util.js` (`api`, `act`, `store`). |
 | `static/docs.html` | Swagger UI para documentación de la API. |
 
 ## Cómo ejecutar
@@ -131,7 +133,7 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   / `TELESCOPE_INTERFACE`, llega antes de conectar); si falta, propiedades estándar.
 - Perfiles (`CameraController.presets()`, `PUT /api/camera/presets`): el usuario
   guarda por dispositivo `{"stream"|"snapshot": {prop: {elem: valor}}}` desde el
-  panel INDI. `apply_preset()` los aplica en orden, espera el eco y hace una segunda
+  pestaña INDI. `apply_preset()` los aplica en orden, espera el eco y hace una segunda
   pasada si el driver deshace algo como efecto de otra propiedad.
 - `snapshot()` apunta las propiedades `rw` antes de exponer (`_writable_state`) y
   restaura las que el driver cambió (`_restore_changed`), excepto `_RESTORE_SKIP`.
