@@ -816,7 +816,7 @@ class CameraController:
     def restart_stream(self):
         """Reinicia el streaming de video.
 
-        Detiene el stream, espera 1 segundo, re-registra los BLOBs y lo
+        Detiene el stream, espera medio segundo, re-registra los BLOBs y lo
         re-inicia. Si el driver está en estado "Alert", reconecta
         completamente la cámara (``connect()`` arranca el stream).
 
@@ -833,7 +833,10 @@ class CameraController:
             self.connect()
             return
         self.stop_stream()
-        time.sleep(1.0)
+        # Arrancar justo después de parar deja a veces el driver sin enviar
+        # frames (el watchdog tiene que rescatarlo). Medio segundo basta con
+        # el simulador (10 de 10) y es la pausa que usa Ekos para lo mismo.
+        time.sleep(0.5)
         self._enable_blobs()
         self.start_stream()
 
