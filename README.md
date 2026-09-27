@@ -15,7 +15,10 @@ montura que tenga driver INDI.
 ## Qué hace
 
 - **Vídeo en vivo** de la cámara, con zoom, retícula, histograma con aviso de
-  saturación y filtros de vista.
+  saturación y auto-estirado (◐).
+- **Apilado en vivo** (✦) para cielo profundo: promedia los últimos frames y
+  saca nebulosas y galaxias que en un frame suelto no se ven, incluso con una
+  cámara modesta. Solo en pantalla: no cambia lo que se graba.
 - **Ayuda de enfoque** (◎): lupa con los píxeles reales del sensor en el punto
   que elijas, y la nitidez de ese punto con su evolución en una gráfica.
 - **Exposímetro** (☀) para Sol, Luna y planetas: indica si el brillo está

@@ -1,7 +1,8 @@
-// Vídeo en vivo, zoom/retícula/pantalla completa, filtros de vista e histograma.
+// Vídeo en vivo, zoom/retícula/pantalla completa, auto-estirado e histograma.
 import { $, api, imageRect, sleep, store } from "./util.js";
 import * as exposure from "./exposure.js";
 import * as focus from "./focus.js";
+import * as stack from "./stack.js";
 
 // ======================================================= estado y constantes
 // ---- vídeo ----
@@ -16,9 +17,9 @@ let _drag = null;
 // ---- recorte (ROI) ----
 let _roi = null;
 
-// ---- filtros de vista ----
-const _VIEW = { vBlack: 0, vWhite: 1, vGamma: 1, vBright: 1, vContrast: 1, vSat: 1 };
-let _bypass = false;
+// ---- auto-estirado ----
+// No se recuerda entre visitas: al abrir la web se ve la imagen tal como llega.
+let _stretch = false, _levels = [0, 1];
 
 // ---- histograma ----
 const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
@@ -27,8 +28,10 @@ let _hist = null;
 
 // =============================================================== API pública
 // Estado de la cámara → vídeo y superposiciones (fps, resolución, mensaje).
-export function update(cam, recording) {
+export function update(cam, recording, telescope) {
   exposure.setState(cam, recording);
+  const pos = telescope && telescope.position;
+  stack.setMoving(!!(pos && pos.slewing) || !!(telescope && telescope.moving && telescope.moving.length));
   const wantVideo = cam.connected && cam.streaming;
   if (wantVideo !== _videoOn) { if (wantVideo) startVideo(); else stopVideo(); }
   const info = [];
@@ -38,6 +41,9 @@ export function update(cam, recording) {
     if (cam.frame_age != null) info.push("frame " + cam.frame_age.toFixed(1) + " s");
   }
   if (cam.connected && cam.sensor_temperature != null) info.push(cam.sensor_temperature.toFixed(1) + " °C");
+  // Que se vea siempre que la imagen en pantalla no es la que llega de la cámara.
+  if (wantVideo && stack.isOn()) info.push("APILADO");
+  else if (wantVideo && _stretch) info.push("ESTIRADO");
   $("info").textContent = info.join(" · ");
   $("info").style.display = info.length ? "" : "none";
   $("drvMsg").textContent = cam.connected ? (cam.message || "") : "";
@@ -68,6 +74,7 @@ async function videoLoop(gen) {
       await view.decode().catch(() => {});
       if (old) URL.revokeObjectURL(old);
       focus.onFrame();
+      stack.onFrame(view);
       const now = performance.now();
       _frameTimes.push(now);
       while (_frameTimes.length && now - _frameTimes[0] > 3000) _frameTimes.shift();
@@ -133,33 +140,30 @@ function roiEnd(e) {
 }
 function setRoiMode(on) { stage.classList.toggle("roi", on); $("tRoi").classList.toggle("active", on); }
 
-// ---- filtros de vista ----
-// Niveles (negro/blanco) y gamma con un filtro SVG; brillo/contraste/saturación
-// con filtros CSS. Solo cambian lo que se ve, no la imagen del servidor.
-// Los aplica el navegador (en GPU) al <img>: no se procesa ningún píxel en
-// JavaScript, así que no cuesta CPU aunque lleguen 10 frames por segundo.
-// Niveles: salida = (entrada - negro) / (blanco - negro), una función lineal
-// (slope/intercept) de feComponentTransfer.
+// ---- auto-estirado ----
+// Niveles negro/blanco con un filtro SVG (feComponentTransfer lineal:
+// salida = (entrada - negro) / (blanco - negro)). Lo aplica el navegador en
+// GPU al <img>: no cuesta CPU y no cambia lo que se graba.
 function applyFilters() {
-  const b = +$("vBlack").value, w = Math.max(+$("vWhite").value, b + 0.002);
-  const slope = 1 / (w - b);
-  document.querySelectorAll("#levels feComponentTransfer:first-child > *")
+  const [b, w] = _levels, slope = 1 / Math.max(w - b, 0.002);
+  document.querySelectorAll("#levels feComponentTransfer > *")
     .forEach(f => { f.setAttribute("slope", slope); f.setAttribute("intercept", -b * slope); });
-  document.querySelectorAll("#levels feComponentTransfer:last-child > *")
-    .forEach(f => f.setAttribute("exponent", 1 / +$("vGamma").value));
-  view.style.filter = _bypass ? "none" : "url(#levels) brightness(" + $("vBright").value +
-    ") contrast(" + $("vContrast").value + ") saturate(" + $("vSat").value + ")";
-  Object.keys(_VIEW).forEach(id => $(id + "V").textContent = Number($(id).value).toFixed(2));
+  view.style.filter = _stretch ? "url(#levels)" : "none";
 }
-function saveView() { const v = {}; Object.keys(_VIEW).forEach(id => v[id] = +$(id).value); store.set("view", v); }
-// Auto-estirado: el negro en el percentil 0,5 % y el blanco en el 99,95 %, así
-// unos pocos píxeles saturados (estrellas brillantes, píxeles calientes) no
-// impiden estirar el fondo del cielo.
+// El negro en el percentil 0,5 % y el blanco en el 99,95 %, así unos pocos
+// píxeles saturados (estrellas brillantes, píxeles calientes) no impiden
+// estirar el fondo del cielo.
 function autoStretch() {
   if (!_hist) return;
-  const b = percentile(_hist, 0.005), w = Math.max(percentile(_hist, 0.9995), b + 0.02);
-  $("vBlack").value = b; $("vWhite").value = w;
-  applyFilters(); saveView();
+  const b = percentile(_hist, 0.005);
+  _levels = [b, Math.max(percentile(_hist, 0.9995), b + 0.02)];
+  applyFilters();
+}
+function setStretch(on) {
+  _stretch = on; $("tStretch").classList.toggle("active", on);
+  if (!on) _levels = [0, 1];
+  refreshHist();
+  applyFilters();
 }
 
 // ---- histograma ----
@@ -203,9 +207,11 @@ function drawHist() {
     const v = Math.log1p(_hist.bins[i]) / max * (H - 4);
     hg.fillRect(i * W / 256, H - v, Math.ceil(W / 256), v);
   }
-  hg.fillStyle = "#ff4d4d";
-  hg.fillRect(+$("vBlack").value * W, 0, 1, H);
-  hg.fillRect(+$("vWhite").value * W - 1, 0, 1, H);
+  if (_stretch) {  // marcas del estirado
+    hg.fillStyle = "#ff4d4d";
+    hg.fillRect(_levels[0] * W, 0, 1, H);
+    hg.fillRect(_levels[1] * W - 1, 0, 1, H);
+  }
   // Aviso de saturación: con píxeles quemados hay que bajar exposición o gain.
   const pct = _hist.saturated * 100 / _hist.total;
   hg.font = "11px ui-monospace, monospace";
@@ -214,9 +220,9 @@ function drawHist() {
 }
 function refreshHist() {
   const metering = stage.classList.contains("exposure");
-  const needed = metering || stage.classList.contains("histo") || $("vAutoLive").checked;
+  const needed = metering || _stretch || stage.classList.contains("histo");
   _hist = needed ? computeHist() : null;
-  if ($("vAutoLive").checked) autoStretch();
+  if (_stretch) autoStretch();
   if (metering) exposure.update(_hist);
   drawHist();
 }
@@ -260,17 +266,8 @@ $("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen(
 $("tRoi").onclick = () => setRoiMode(!stage.classList.contains("roi"));
 $("tRoiReset").onclick = () => api("POST", "/api/camera/roi", {}).catch(err => alert("Recorte: " + err.message));
 
-// ---- filtros de vista ----
-Object.keys(_VIEW).forEach(id => $(id).oninput = () => { applyFilters(); saveView(); });
-$("vReset").onclick = () => { Object.entries(_VIEW).forEach(([id, v]) => $(id).value = v); $("vAutoLive").checked = false; applyFilters(); saveView(); };
-$("vBypass").onclick = () => {
-  _bypass = !_bypass;
-  $("vBypass").classList.toggle("active", _bypass);
-  $("vBypass").title = _bypass ? "Activar filtros" : "Desactivar filtros";
-  applyFilters();
-};
-$("vAuto").onclick = () => { _hist = computeHist(); autoStretch(); drawHist(); };
-Object.entries(store.get("view", {})).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+// ---- auto-estirado y apilado ----
+$("tStretch").onclick = () => setStretch(!_stretch);
 applyFilters();
 
 // ---- histograma y exposímetro ----

@@ -28,9 +28,6 @@
       <feFuncR type="linear" slope="1" intercept="0"/><feFuncG type="linear" slope="1" intercept="0"/>
       <feFuncB type="linear" slope="1" intercept="0"/>
     </feComponentTransfer>
-    <feComponentTransfer>
-      <feFuncR type="gamma" exponent="1"/><feFuncG type="gamma" exponent="1"/><feFuncB type="gamma" exponent="1"/>
-    </feComponentTransfer>
   </filter>
 </svg>
 
@@ -38,6 +35,7 @@
   <div id="stage" class="histo">
     <div id="viewport">
       <img id="view" alt="">
+      <canvas id="stackView"></canvas>
       <svg id="reticle" viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet">
         <g fill="none" stroke="#ff4d4d" stroke-width=".4" opacity=".85">
           <line x1="-100" y1="0" x2="-6" y2="0"/><line x1="6" y1="0" x2="100" y2="0"/>
@@ -62,6 +60,11 @@
         <div class="exp-cfg">objetivo <input type="number" id="expLo" min="1" max="93"> –
           <input type="number" id="expHi" min="3" max="95"> %</div>
       </div>
+      <div id="stackOvl" class="ovl" title="Promedio de los últimos frames, estirado: saca objetos débiles. Solo en pantalla, no cambia lo grabado">
+        Apilado <b id="stackCount">0</b> frames
+        <button id="stackReset" title="Empezar de nuevo">&#8634;</button>
+        <button id="stackDepth" title="Profundidad: frames que pesan en la media (más = menos ruido, pero tarda más en reaccionar)">30</button>
+      </div>
       <div id="focusOvl" class="ovl" title="Enfoque: haz clic en la imagen para elegir dónde medir (borde, mancha, estrella)">
         Nitidez <b id="focusVal">–</b> · mejor <b id="focusBest">–</b> <span id="focusState"></span>
         <button id="focusReset" title="Olvidar el mejor valor">&#8634;</button>
@@ -77,6 +80,8 @@
       <button id="zIn" title="Acercar">+</button>
       <button id="tReticle" title="Retícula">&#8982;</button>
       <button id="tHisto" class="active" title="Histograma">&#9636;</button>
+      <button id="tStretch" title="Auto-estirado: ajusta negro y blanco para ver lo débil (solo en pantalla)">&#9680;</button>
+      <button id="tStack" title="Apilado en vivo: promedia frames para ver objetos débiles (solo en pantalla)">&#10022;</button>
       <button id="tExp" title="Exposímetro: nivel de brillo y exposición automática">&#9728;</button>
       <button id="tFocus" title="Ayuda de enfoque">&#9678;</button>
       <button id="tRoi" hidden title="Recortar: arrastra un rectángulo sobre la imagen (más fps en planetas)">&#11034;</button>
@@ -136,28 +141,6 @@
         </div>
       </details>
 
-      <details class="group" data-key="cam-view">
-        <summary>Vista previa (solo navegador)</summary>
-        <div class="group-body">
-          <div class="row"><button id="vAuto" title="Ajusta negro/blanco al histograma">Auto-estirar</button>
-            <label style="min-width:0"><input type="checkbox" id="vAutoLive"> continuo</label>
-            <span class="grow"></span>
-            <button id="vReset" title="Restablecer valores">&#8634;</button>
-            <button id="vBypass" title="Desactivar filtros">&#9898;</button></div>
-          <div class="row"><label>Negro</label><input type="range" id="vBlack" min="0" max="1" step="0.002" value="0">
-            <span class="val" id="vBlackV">0.00</span></div>
-          <div class="row"><label>Blanco</label><input type="range" id="vWhite" min="0" max="1" step="0.002" value="1">
-            <span class="val" id="vWhiteV">1.00</span></div>
-          <div class="row"><label>Gamma</label><input type="range" id="vGamma" min="0.2" max="3" step="0.05" value="1">
-            <span class="val" id="vGammaV">1.00</span></div>
-          <div class="row"><label>Brillo</label><input type="range" id="vBright" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vBrightV">1.00</span></div>
-          <div class="row"><label>Contraste</label><input type="range" id="vContrast" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vContrastV">1.00</span></div>
-          <div class="row"><label>Saturación</label><input type="range" id="vSat" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vSatV">1.00</span></div>
-        </div>
-      </details>
     </section>
 
     <!-- ========================== TELESCOPIO ========================== -->
