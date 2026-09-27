@@ -899,12 +899,12 @@ def api_telescope_stop():
 
 @app.route("/api/telescope/abort", methods=["POST"])
 def api_telescope_abort():
-    """Aborta un slew (movimiento de búsqueda) en curso.
+    """Para la montura: movimiento manual y goto en curso (botón de parada).
 
     Returns
     -------
     JSON
-        ``{"ok": true}`` o error si la montura no soporta abort.
+        ``{"ok": true}`` o error si la montura no está conectada.
     """
     try:
         tel.abort()

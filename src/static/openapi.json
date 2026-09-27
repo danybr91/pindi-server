@@ -321,7 +321,7 @@
     },
     "/api/telescope/abort": {
       "post": {
-        "summary": "Abortar slew",
+        "summary": "Parar la montura (movimiento manual y goto)",
         "tags": ["Telescopio"],
         "responses": {"200": {"description": "Abortado"}, "400": {"description": "Error"}}
       }

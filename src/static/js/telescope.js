@@ -30,8 +30,7 @@ $("telConnect").onclick = act(async function() {
   try { await api("POST", "/api/telescope/" + (_tel && _tel.connected ? "disconnect" : "connect")); }
   finally { this.disabled = false; }
 }, $("telState"));
-$("telStop").onclick = () => { telStopMove(false); api("POST", "/api/telescope/stop").catch(() => {}); };
-$("telAbort").onclick = () => api("POST", "/api/telescope/abort").catch(() => {});
+$("telHalt").onclick = () => { telStopMove(false); api("POST", "/api/telescope/abort").catch(() => {}); };
 $("rate").onchange = () => api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
 $("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_tel && _tel.tracking === "On") }).catch(() => {});
 $("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
@@ -121,8 +120,8 @@ export function update(s) {
   const pos = tel.position, slewing = !!(pos && pos.slewing);
   setBadge($("bTel"), !tel.connected ? "off" : slewing ? "busy" : "on",
            "Telescopio: " + (!tel.connected ? "apagado" : slewing ? "moviendo" : "conectado"));
-  $("telConnect").innerHTML = tel.connected ? "&#9209;" : "&#9654;";
-  $("telConnect").title = tel.connected ? "Desconectar" : "Conectar";
+  $("telConnect").textContent = tel.connected ? "Desconectar" : "Conectar";
+  $("telConnect").classList.toggle("primary", !tel.connected);
   $("telTrack").textContent = tel.tracking === "On" ? "ON" : "OFF";
   $("telTrack").classList.toggle("active", tel.tracking === "On");
   if (tel.rate && tel.rate[0] && document.activeElement !== $("rate")) $("rate").value = tel.rate[0];

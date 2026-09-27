@@ -168,8 +168,10 @@ def main():
     # --- tracking y abort -----------------------------------------------
     tel.tracking(True)
     assert ("switch", dev, "TELESCOPE_TRACK_STATE", {"TRACK_ON": "On"}) in indi.sent
-    tel.abort()
+    tel.move("north")
+    tel.abort()  # un solo botón de parada: movimiento manual y goto
     assert ("switch", dev, "TELESCOPE_ABORT_MOTION", {"ABORT": "On"}) in indi.sent
+    assert not tel.moving(), "abort() también para el movimiento manual"
 
     # --- posición formateada ---------------------------------------------
     indi.props[dev]["EQUATORIAL_EOD_COORD"].elements["RA"].value = 4.935555

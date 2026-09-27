@@ -75,7 +75,7 @@
         <div class="group-body">
           <div class="row">
             <select id="camDevice" style="flex:1"></select>
-            <button id="camConnect" class="primary icon" title="Conectar">&#9654;</button>
+            <button id="camConnect" class="primary">Conectar</button>
             <button id="camStream" class="icon" title="Vista previa (stream)">&#128247;</button>
           </div>
           <div id="camProps"></div>
@@ -131,13 +131,13 @@
         <div class="group-body">
           <div class="row">
             <select id="telDevice" style="flex:1"></select>
-            <button id="telConnect" class="primary icon" title="Conectar">&#9654;</button>
-            <button id="telStop" title="Parar movimiento">&#9632;</button>
-            <button id="telAbort" class="danger" title="Abortar goto">&#9888;</button>
+            <button id="telConnect" class="primary">Conectar</button>
           </div>
           <div class="pad">
             <span></span><button data-dir="north">▲</button><span></span>
-            <button data-dir="west">◀</button><span></span><button data-dir="east">▶</button>
+            <button data-dir="west">◀</button>
+            <button id="telHalt" class="halt" title="Parar la montura (movimiento y goto)">&#9632;</button>
+            <button data-dir="east">▶</button>
             <span></span><button data-dir="south">▼</button><span></span>
           </div>
           <div class="row"><label>Velocidad</label>

@@ -108,8 +108,8 @@ export function update(s) {
   fillSelect($("camDevice"), s.devices.cameras, s.devices.active_camera);
   const cam = _cam = s.camera;
   setBadge($("bCam"), cam.connected ? "on" : "off", "Cámara: " + (cam.connected ? "conectada" : "apagada"));
-  $("camConnect").innerHTML = cam.connected ? "&#9209;" : "&#9654;";
-  $("camConnect").title = cam.connected ? "Desconectar" : "Conectar";
+  $("camConnect").textContent = cam.connected ? "Desconectar" : "Conectar";
+  $("camConnect").classList.toggle("primary", !cam.connected);
   $("camStream").classList.toggle("active", !!cam.streaming);
   $("camStream").disabled = !cam.connected;
   if (cam.connected) renderCamProps(cam.properties); else $("camProps").innerHTML = "";

@@ -133,7 +133,7 @@ offset, binning, velocidad del telescopio) se guardan en `data/settings.json` y
 se re-aplican al conectar.
 
 ### Cámara
-- **Conectar** (▶): envía `CONNECTION → CONNECT`, registra los BLOBs y
+- **Conectar**: envía `CONNECTION → CONNECT`, registra los BLOBs y
   auto-inicia el streaming (también si el driver ya estaba conectado).
 - **Vista previa** (📷): activa/desactiva el stream. Al iniciar se fuerza el
   encoder **MJPEG** (`CCD_STREAM_ENCODER`), se ajusta `STREAMING_EXPOSURE` y el
@@ -207,7 +207,9 @@ una exposición no da frames (el watchdog lo reinicia a los pocos segundos).
   si la montura lo tiene.
 - Posición RA/Dec y Alt/Az (de `HORIZONTAL_COORD` o calculada con
   `GEOGRAPHIC_COORD`); aviso mientras hay un goto en curso.
-- **Tracking**: `TELESCOPE_TRACK_STATE`. **Abortar**: `TELESCOPE_ABORT_MOTION`.
+- **Tracking**: `TELESCOPE_TRACK_STATE`.
+- **Parar** (■ rojo, en el centro de la cruceta): para el movimiento manual y
+  cualquier goto (`TELESCOPE_ABORT_MOTION`).
 
 ### INDI
 Pestaña genérica para cualquier driver: propiedades agrupadas como en el driver
@@ -259,7 +261,8 @@ los scripts pueden usar la cabecera `X-Api-Token`.
 | `GET /api/telescope/status` | Estado del telescopio |
 | `GET /api/telescope/position` | RA/Dec y estado |
 | `POST /api/telescope/move` | `{dir: north\|south\|east\|west}`; repetir cada <1 s o se para |
-| `POST /api/telescope/stop` / `abort` | Parar movimiento / abortar slew |
+| `POST /api/telescope/abort` | Parar la montura (movimiento y goto) |
+| `POST /api/telescope/stop` | Soltar la cruceta (solo el movimiento manual) |
 | `POST /api/telescope/rate` | `{rate: GUIDE\|CENTERING\|FIND\|MAX}` |
 | `POST /api/telescope/goto` | `{ra: horas, dec: grados}` |
 | `POST /api/telescope/tracking` | `{on: true/false}` |

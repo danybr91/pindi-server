@@ -690,24 +690,27 @@ class TelescopeController:
                     self.device, prop_name, {n: "Off" for n in prop.elements})
 
     def abort(self):
-        """Aborta un slew (movimiento de búsqueda) en curso.
+        """Para la montura: el movimiento manual y cualquier goto en curso.
 
-        Equivale al botón de "Abort" en el panel de control. Detiene
-        cualquier movimiento automático (goto, slew).
+        Es el botón de parada de la interfaz: para el usuario "parar" y
+        "abortar el goto" son lo mismo. El tracking no se toca (tiene su
+        propio interruptor), salvo en drivers que lo apaguen al abortar.
 
         Raises
         ------
         TelescopeError
-            Si la montura no expone ``TELESCOPE_ABORT_MOTION``.
+            Si la montura no está conectada.
 
         Examples
         --------
         >>> tel.goto(12.0, 45.0)  # empezar goto
         >>> tel.abort()  # cancelar a mitad
         """
-        logger.info("Telescopio: abortar slew")
-        self._require(ABORT)
-        self.indi.set_switch(self.device, ABORT, "ABORT")
+        logger.info("Telescopio: parar (movimiento y goto)")
+        self._require(EQUATORIAL)
+        self.stop()
+        if self.indi.get_property(self.device, ABORT) is not None:
+            self.indi.set_switch(self.device, ABORT, "ABORT")
 
     def set_rate(self, name):
         """Establece la tasa de slew (velocidad de movimiento).
