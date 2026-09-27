@@ -209,14 +209,20 @@ def _prop_to_dict(prop):
                 "label": elem.label,
             }
         else:
-            elements[name] = {"type": prop.kind, "value": value, "label": elem.label}
+            info = {"type": prop.kind, "value": value, "label": elem.label}
+            for key in ("min", "max", "step", "format"):
+                if key in elem.attrs:
+                    info[key] = elem.attrs[key]
+            elements[name] = info
     return {
         "name": prop.name,
         "label": prop.label,
         "group": prop.group,
         "state": prop.state,
         "perm": prop.perm,
+        "rule": prop.rule,
         "kind": prop.kind,
+        "message": prop.message,
         "elements": elements,
     }
 
@@ -278,11 +284,12 @@ def api_device_set(device, propname):
     propname : str
         Nombre de la propiedad.
 
-    Body JSON (opcional)
-    --------------------
+    Body JSON
+    ---------
     values : dict
         Diccionario nombre_elem -> valor. El tipo debe coincidir con
-        el tipo de la propiedad (number, switch, text).
+        el tipo de la propiedad (number, switch, text). Las propiedades
+        de solo lectura (``perm="ro"``) se rechazan.
 
     Returns
     -------
@@ -301,6 +308,8 @@ def api_device_set(device, propname):
     values = payload.get("values")
     if not isinstance(values, dict) or not values:
         return _json_err("Falta 'values' (dict nombre -> valor)")
+    if prop.perm == "ro":
+        return _json_err("La propiedad %s es de solo lectura" % propname)
     try:
         if prop.kind == "number":
             indi.set_number(device, propname, {k: float(v) for k, v in values.items()})

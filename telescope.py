@@ -79,6 +79,7 @@ Uso básico del controlador::
     client.stop()
 """
 
+import math
 import re
 import threading
 import time
@@ -131,6 +132,12 @@ TRACK_ON_ELEM = "TRACK_ON"
 
 TRACK_OFF_ELEM = "TRACK_OFF"
 """str: Elemento para desactivar tracking."""
+
+HORIZONTAL = "HORIZONTAL_COORD"
+"""str: Propiedad de coordenadas horizontales (ALT/AZ, en grados)."""
+
+GEOGRAPHIC = "GEOGRAPHIC_COORD"
+"""str: Propiedad de ubicación del observatorio (LAT, LONG en grados, LONG hacia el este)."""
 
 _RATE_RANK = {"GUIDE": 1, "CENTERING": 2, "FIND": 3, "MAX": 4}
 """dict: Mapeo de tasas amigables a rango ordinal (1..4).
@@ -340,6 +347,29 @@ def _fmt_dec(deg):
     s = (deg - d - m / 60.0) * 3600
     s = int(round(s)) % 60
     return "%s%02d:%02d:%02d" % (sign, d, m, s)
+
+
+def _alt_az(ra_hours, dec_deg, lat_deg, lon_deg, t=None):
+    """Altitud y azimut (grados, azimut desde el norte hacia el este).
+
+    Usa el tiempo sidéreo medio de Greenwich; la precisión (~0.1°) es de
+    sobra para orientarse en la interfaz.
+
+    Examples
+    --------
+    >>> alt, az = _alt_az(0.0, 90.0, 40.0, 0.0)  # la polar
+    >>> round(alt, 6), round(az) % 360
+    (40.0, 0)
+    """
+    t = time.time() if t is None else t
+    jd = t / 86400.0 + 2440587.5
+    gmst = 280.46061837 + 360.98564736629 * (jd - 2451545.0)
+    ha = math.radians((gmst + lon_deg - ra_hours * 15.0) % 360.0)
+    dec, lat = math.radians(dec_deg), math.radians(lat_deg)
+    alt = math.asin(math.sin(dec) * math.sin(lat) + math.cos(dec) * math.cos(lat) * math.cos(ha))
+    az = math.atan2(-math.cos(dec) * math.sin(ha),
+                    math.sin(dec) * math.cos(lat) - math.cos(dec) * math.sin(lat) * math.cos(ha))
+    return math.degrees(alt), math.degrees(az) % 360.0
 
 
 class TelescopeError(Exception):
@@ -831,6 +861,9 @@ class TelescopeController:
             - ``ra``: str, RA formateada ``HH:MM:SS``.
             - ``dec``: str, DEC formateada ``+DD:MM:SS``.
             - ``state``: str, estado de la propiedad (Ok, Busy, etc.).
+            - ``slewing``: bool, True durante un goto (estado Busy).
+            - ``alt`` / ``az``: float o None, grados. De ``HORIZONTAL_COORD``
+              si el driver la da; si no, calculados con ``GEOGRAPHIC_COORD``.
 
             Devuelve None si la montura no expone ``EQUATORIAL_EOD_COORD``.
 
@@ -847,12 +880,22 @@ class TelescopeController:
         dec = prop.value(DEC_ELEM)
         if ra is None or dec is None:
             return None
+        alt = az = None
+        hor = self.indi.get_property(self.device, HORIZONTAL)
+        geo = self.indi.get_property(self.device, GEOGRAPHIC)
+        if hor is not None and hor.value("ALT") is not None:
+            alt, az = hor.value("ALT"), hor.value("AZ")
+        elif geo is not None and geo.value("LAT") is not None and geo.value("LONG") is not None:
+            alt, az = _alt_az(ra, dec, geo.value("LAT"), geo.value("LONG"))
         return {
             "ra_hours": ra,
             "dec_degrees": dec,
             "ra": _fmt_ra(ra),
             "dec": _fmt_dec(dec),
             "state": prop.state,
+            "slewing": prop.state == "Busy",
+            "alt": round(alt, 2) if alt is not None else None,
+            "az": round(az, 2) if az is not None else None,
         }
 
     def status(self):
@@ -869,6 +912,7 @@ class TelescopeController:
             - ``rate``: list o None, tasa de slew actual.
             - ``tracking``: str o None, estado de tracking.
             - ``moving``: list, direcciones manuales activas.
+            - ``message``: str, último mensaje del driver.
             - ``last_error``: str, último error.
 
         Examples
@@ -885,5 +929,6 @@ class TelescopeController:
             "rate": self.current_rate(),
             "tracking": self.tracking_state(),
             "moving": self.moving(),
+            "message": self.indi.messages.get(self.device, ""),
             "last_error": self.last_error,
         }

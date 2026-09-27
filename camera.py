@@ -524,6 +524,8 @@ class CameraController:
             - ``fps_limit``: int o None, límite de FPS.
             - ``frame_age``: float o None, segundos desde el último frame.
             - ``frame_size``: int, tamaño del último frame en bytes.
+            - ``sensor_temperature``: float o None, temperatura actual.
+            - ``message``: str, último mensaje del driver.
             - ``capture``: dict, estado de la captura (``capture_status()``).
             - ``last_error``: str, último error.
 
@@ -542,9 +544,16 @@ class CameraController:
             "frame_age": round(time.time() - self.last_frame_time, 2)
             if self.last_frame_time else None,
             "frame_size": len(self.latest_frame) if self.latest_frame else 0,
+            "sensor_temperature": self._sensor_temperature(),
+            "message": self.indi.messages.get(self.device, ""),
             "capture": self.capture_status(),
             "last_error": self.last_error,
         }
+
+    def _sensor_temperature(self):
+        """Temperatura actual del sensor (°C), o None."""
+        prop = self.indi.get_property(self.device, CCD_TEMPERATURE)
+        return prop.value(_elem_name(prop, CCD_TEMPERATURE_ELEM)) if prop else None
 
     # -------------------------------------------------------- conexión
 
