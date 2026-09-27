@@ -101,14 +101,20 @@
       <details class="group" data-key="cam-image" open>
         <summary>Imagen</summary>
         <div class="group-body">
-          <div class="row" title="Nivel de las zonas más brillantes (percentil 99,9): mantenlo dentro de la franja verde">
+          <div class="row">
             <label>Exposímetro</label>
-            <div class="exp-track"><div id="expBandBar"></div><div id="expMark"></div></div>
+            <div class="exp-track" id="expTrack">
+              <div id="expBandBar" title="Franja objetivo: arrastra sus bordes o muévela entera">
+                <span class="exp-handle" id="expLoH" tabindex="0" role="slider" aria-label="Borde inferior de la franja"></span>
+                <span class="exp-handle" id="expHiH" tabindex="0" role="slider" aria-label="Borde superior de la franja"></span>
+              </div>
+              <div id="expGoal" hidden></div>
+              <div id="expMark" hidden title="Nivel de las zonas más brillantes (percentil 99,9). Arrástralo y la exposición se ajusta a ese nivel"></div>
+            </div>
             <span class="val" id="expVal">–</span></div>
           <div class="msg" id="expState"></div>
           <div class="row"><label>Franja objetivo</label>
-            <input type="number" id="expLo" min="1" max="93"> –
-            <input type="number" id="expHi" min="3" max="95"> %
+            <span class="grow" id="expBandTxt"></span>
             <label class="inline" title="Ajusta la exposición de stream para volver a la franja (nunca mientras se graba)">
               <input type="checkbox" id="expAuto"> automática</label></div>
           <div class="row"><label>Vista</label>
