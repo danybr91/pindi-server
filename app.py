@@ -21,8 +21,10 @@ Todos los endpoints devuelven JSON con la estructura:
 
 **Streaming de video:**
 
-- ``/stream/mjpeg``: streaming MJPEG continuo (multipart/x-mixed-replace).
-- ``/stream/frame``: último frame como JPEG individual (polling).
+- ``/stream/frame``: último frame como JPEG individual. Con ``?next=1``
+  espera al siguiente frame nuevo (long-polling); es lo que usa la web.
+- ``/stream/mjpeg``: streaming MJPEG continuo (multipart/x-mixed-replace),
+  útil para VLC u otros clientes externos.
 
 **Eventos:**
 
@@ -665,8 +667,9 @@ def api_camera_snapshot_abort():
 def stream_mjpeg():
     """Stream MJPEG continuo via multipart/x-mixed-replace.
 
-    El navegador consume este stream con fetch() + ReadableStream
-    (no con <img>). Funciona en Chrome y Firefox con latencia mínima.
+    Pensado para clientes externos (VLC, ``<img src>``...). Ocupa un
+    hilo del servidor mientras está abierto; la web usa
+    ``/stream/frame?next=1`` en su lugar.
 
     Cada frame se separa con el boundary ``--frame`` y Content-Type
     ``image/jpeg``. El stream se cierra automáticamente después de
@@ -703,18 +706,24 @@ def stream_mjpeg():
 
 @app.route("/stream/frame")
 def stream_frame():
-    """Devuelve el último frame de la cámara como un JPEG individual.
+    """Devuelve un frame de la cámara como un JPEG individual.
 
-    Alternativa al streaming MJPEG para polling de baja latencia.
-    Devuelve 204 (No Content) cuando no hay frame disponible.
+    Parameters (query string)
+    -------------------------
+    next : str, optional
+        Si está presente, espera (hasta 2 s) al siguiente frame nuevo en
+        lugar de devolver el último. Así el cliente puede pedir frames en
+        bucle sin recibir duplicados ni saturar el servidor.
 
     Returns
     -------
     Response
-        JPEG con Content-Type ``image/jpeg``, o 204 si no hay frame.
+        JPEG con Content-Type ``image/jpeg``, o 204 si no hay streaming.
     """
-    frame = cam.latest_frame
-    if not frame or not cam.streaming or not cam.connected:
+    if not cam.streaming or not cam.connected:
+        return Response(status=204)
+    frame = cam.wait_frame(timeout=2) if "next" in request.args else cam.latest_frame
+    if not frame:
         return Response(status=204)
     return Response(
         frame,

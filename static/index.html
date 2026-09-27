@@ -8,21 +8,43 @@
   :root { --bg:#0b0e14; --panel:#141a26; --panel2:#1b2434; --line:#2a3650;
           --fg:#d7e0f0; --dim:#8fa3c0; --accent:#3fa7ff; --ok:#2ecc71; --warn:#f1c40f; --bad:#e74c3c; }
   * { box-sizing:border-box; }
+  html.night body { filter: grayscale(1) sepia(1) saturate(8) hue-rotate(-50deg) brightness(.65); }
   body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
-  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--panel);
-           border-bottom:1px solid var(--line); }
+  header { display:flex; align-items:center; gap:10px; padding:8px 14px; background:var(--panel);
+           border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; }
-  .docs-btn { font-size:11px; padding:3px 8px; background:transparent; border:1px solid var(--dim);
+  .docs-btn { font-size:11px; padding:3px 8px; border:1px solid var(--dim);
               color:var(--dim); text-decoration:none; border-radius:4px; }
   .docs-btn:hover { border-color:var(--accent); color:var(--accent); }
   .badge { padding:2px 10px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
   .badge.on  { background:rgba(46,204,113,.15); color:var(--ok); border-color:var(--ok); }
   .badge.off { background:rgba(231,76,60,.15); color:var(--bad); border-color:var(--bad); }
-  #wrap { display:grid; grid-template-columns:1fr 380px; gap:0; height:calc(100vh - 51px); }
-  #stage { position:relative; background:#000; }
-  canvas { width:100%; height:100%; object-fit:contain; display:block; }
+  .badge.busy { background:rgba(241,196,15,.15); color:var(--warn); border-color:var(--warn); }
+  #wrap { display:grid; grid-template-columns:1fr 400px; height:calc(100vh - 47px); }
+
+  /* ---- escenario de video ---- */
+  #stage { position:relative; background:#000; overflow:hidden; touch-action:none; }
+  #viewport { position:absolute; inset:0; transform-origin:center; }
+  #view { width:100%; height:100%; object-fit:contain; display:block; user-select:none; -webkit-user-drag:none; }
+  #view:not([src]) { visibility:hidden; }
+  #reticle { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; display:none; }
+  #stage.reticle #reticle { display:block; }
   #stageMsg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-              color:var(--dim); pointer-events:none; font-size:15px; }
+              color:var(--dim); pointer-events:none; font-size:15px; text-align:center; }
+  .ovl { position:absolute; background:rgba(0,0,0,.55); color:#cfe3ff; font:12px/1.4 ui-monospace, monospace;
+         padding:4px 8px; border-radius:6px; pointer-events:none; }
+  #info { top:8px; left:8px; }
+  #drvMsg { bottom:8px; left:8px; right:220px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #drvMsg:empty { display:none; }
+  #capOvl { top:8px; left:50%; transform:translateX(-50%); font-size:15px; color:var(--warn); display:none; }
+  #histo { position:absolute; right:8px; bottom:48px; width:256px; height:80px; background:rgba(0,0,0,.55);
+           border-radius:6px; display:none; }
+  #stage.histo #histo { display:block; }
+  #tools { position:absolute; right:8px; bottom:8px; display:flex; gap:4px; }
+  #tools button { padding:4px 9px; background:rgba(20,26,38,.85); }
+  #stage:fullscreen { width:100vw; height:100vh; }
+
+  /* ---- panel lateral ---- */
   #side { overflow-y:auto; border-left:1px solid var(--line); background:var(--bg); }
   .panel { border-bottom:1px solid var(--line); }
   .panel h2 { font-size:13px; margin:0; padding:10px 14px; color:var(--dim); text-transform:uppercase;
@@ -31,12 +53,14 @@
   .panel.open h2::after { transform:rotate(90deg); }
   .panel-body { padding:0 14px 12px; display:none; }
   .panel.open .panel-body { display:block; }
+  h3 { font-size:11px; margin:12px 0 6px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em;
+       display:flex; align-items:center; gap:8px; }
   .row { display:flex; align-items:center; gap:8px; margin:7px 0; flex-wrap:wrap; }
-  .row label { min-width:110px; color:var(--dim); font-size:13px; }
+  .row label { min-width:100px; color:var(--dim); font-size:13px; }
   .row .val { min-width:48px; text-align:right; font-variant-numeric:tabular-nums; color:var(--fg); }
   input[type=range] { flex:1; }
   input[type=number], select, input[type=text] { background:var(--panel2); color:var(--fg);
-    border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:13px; }
+    border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:13px; min-width:0; }
   button { background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:6px;
            padding:6px 12px; cursor:pointer; font-size:13px; }
   button:hover { border-color:var(--accent); color:var(--accent); }
@@ -44,45 +68,58 @@
   button.danger { border-color:var(--bad); color:var(--bad); }
   button:disabled { opacity:.45; cursor:not-allowed; }
   button.active { color:var(--ok); border-color:var(--ok); }
-  .pad { display:grid; grid-template-columns:repeat(3,52px); gap:6px; justify-content:center; }
-  .pad button { height:46px; font-size:18px; }
-  #pos { font-variant-numeric:tabular-nums; font-size:15px; }
-  table.dyn { width:100%; border-collapse:collapse; font-size:12px; }
-  table.dyn td { padding:3px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
-  table.dyn input, table.dyn select { width:100%; padding:3px 6px; }
-  .log-btn { position:relative; font-size:13px; padding:4px 10px; background:transparent;
-             border:1px solid var(--line); color:var(--dim); border-radius:6px; cursor:pointer; }
-  .log-btn:hover { border-color:var(--accent); color:var(--accent); }
-  .log-scroll-on { background:rgba(80,220,120,.15); color:#50dc78; border-color:#50dc78; }
-  .log-scroll-off { background:transparent; color:var(--dim); border-color:var(--line); }
-  .log-scroll-off:hover { border-color:var(--accent); color:var(--accent); }
+  button.icon { font-size:18px; line-height:1; }
+  .pad { display:grid; grid-template-columns:repeat(3,60px); gap:6px; justify-content:center; margin:8px 0; }
+  .pad button { height:52px; font-size:20px; touch-action:none; user-select:none; -webkit-user-select:none;
+                -webkit-touch-callout:none; }
+  .pad button.moving { background:var(--accent); color:#05111f; }
+  .coords { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; }
+  .coords span:nth-child(odd) { color:var(--dim); }
+  .grow { flex:1; }
+  .msg { font-size:12px; color:var(--dim); min-height:16px; }
+  .err { color:var(--bad); }
+
+  /* ---- grabaciones ---- */
+  #recList div { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid var(--line);
+                 font-size:12px; }
+  #recList a { color:var(--accent); text-decoration:none; word-break:break-all; }
+  #recList button { padding:2px 8px; font-size:12px; }
+
+  /* ---- propiedades INDI ---- */
+  .grp { margin:10px 0 4px; font-size:11px; color:var(--accent); text-transform:uppercase; letter-spacing:.06em; }
+  .prop { border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin:5px 0; background:var(--panel); }
+  .prop-head { display:flex; align-items:center; gap:6px; font-size:12px; }
+  .prop-head .name { flex:1; }
+  .prop-head .perm { color:var(--dim); font-size:10px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--dim); flex:none; }
+  .dot.Ok { background:var(--ok); } .dot.Busy { background:var(--warn); } .dot.Alert { background:var(--bad); }
+  .elems { display:grid; grid-template-columns:1fr auto 90px; gap:3px 6px; align-items:center; margin-top:4px; font-size:12px; }
+  .elems .cur { font-variant-numeric:tabular-nums; text-align:right; color:var(--fg); }
+  .elems input { width:100%; padding:2px 6px; }
+  .sw { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+  .sw button { padding:3px 8px; font-size:12px; }
+  .prop .send { margin-top:4px; padding:2px 10px; font-size:12px; }
+
+  /* ---- log ---- */
+  .log-btn { position:relative; }
   .log-badge { position:absolute; top:-6px; right:-8px; min-width:16px; height:16px;
                background:var(--bad); color:#fff; border-radius:8px; font-size:10px;
-               display:flex; align-items:center; justify-content:center; padding:0 4px;
-               pointer-events:none; line-height:1; }
+               display:flex; align-items:center; justify-content:center; padding:0 4px; pointer-events:none; }
   .log-badge:empty { display:none; }
   .log-overlay { position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:100;
                  display:none; align-items:center; justify-content:center; }
   .log-overlay.open { display:flex; }
   .log-popup { width:min(900px,92vw); max-height:82vh; display:flex; flex-direction:column;
                background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
-  .log-popup-head { display:flex; align-items:center; gap:10px; padding:10px 14px;
-                    border-bottom:1px solid var(--line); }
-  .log-popup-head h2 { margin:0; font-size:14px; color:var(--dim); flex:1; text-transform:uppercase;
-                       letter-spacing:.06em; }
-  .log-popup-body { flex:1; overflow:auto; padding:0; }
+  .log-popup-head { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); }
+  .log-popup-head h2 { margin:0; font-size:14px; color:var(--dim); flex:1; text-transform:uppercase; }
+  .log-popup-body { flex:1; overflow:auto; }
   #logPre { white-space:pre-wrap; font:11px/1.4 ui-monospace, monospace; margin:0;
             background:#000; padding:10px 14px; color:#9fe8a0; min-height:200px; }
-  #logPre .log-line { padding:1px 0; border-bottom:1px solid rgba(255,255,255,.04); }
   #logPre .log-error { color:#e74c3c; }
   #logPre .log-warning { color:#f39c12; }
-  #recList div { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid var(--line);
-                 font-size:12px; }
-  #recList a { color:var(--accent); text-decoration:none; }
-  .grow { flex:1; }
-  .msg { font-size:12px; color:var(--dim); min-height:16px; }
-  .rec-on { color:var(--bad); font-weight:700; }
-  @media (max-width:900px){ #wrap { grid-template-columns:1fr; height:auto; } #stage{ height:50vh; } }
+  @media (max-width:900px){ #wrap { grid-template-columns:1fr; height:auto; } #stage{ height:55vh; }
+                            #histo { width:160px; height:60px; } #drvMsg { right:8px; bottom:auto; top:36px; } }
 </style>
 </head>
 <body>
@@ -92,22 +129,50 @@
   <span id="bIndi" class="badge off">INDI: ?</span>
   <span id="bCam" class="badge off">Cámara: ?</span>
   <span id="bTel" class="badge off">Telescopio: ?</span>
-  <span id="bRec" class="badge off">Grabación: inactiva</span>
+  <span id="bRec" class="badge">Grabación: inactiva</span>
   <span class="grow"></span>
+  <button id="nightBtn" title="Modo nocturno (rojo)">&#9790;</button>
   <button class="log-btn" id="logBtn">Log<span class="log-badge" id="logBadge"></span></button>
   <span id="clock" class="msg"></span>
 </header>
 
 <svg width="0" height="0" style="position:absolute">
-  <filter id="gamma"><feComponentTransfer>
-    <feFuncR type="gamma" exponent="1"/><feFuncG type="gamma" exponent="1"/><feFuncB type="gamma" exponent="1"/>
-  </feComponentTransfer></filter>
+  <filter id="levels" color-interpolation-filters="sRGB">
+    <feComponentTransfer>
+      <feFuncR type="linear" slope="1" intercept="0"/><feFuncG type="linear" slope="1" intercept="0"/>
+      <feFuncB type="linear" slope="1" intercept="0"/>
+    </feComponentTransfer>
+    <feComponentTransfer>
+      <feFuncR type="gamma" exponent="1"/><feFuncG type="gamma" exponent="1"/><feFuncB type="gamma" exponent="1"/>
+    </feComponentTransfer>
+  </filter>
 </svg>
 
 <div id="wrap">
-  <div id="stage">
-    <canvas id="view"></canvas>
-    <div id="stageMsg">El video aparecerá aquí<br>(arranca el streaming en el panel Cámara)</div>
+  <div id="stage" class="histo">
+    <div id="viewport">
+      <img id="view" alt="">
+      <svg id="reticle" viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet">
+        <g fill="none" stroke="#ff4d4d" stroke-width=".4" opacity=".85">
+          <line x1="-100" y1="0" x2="-6" y2="0"/><line x1="6" y1="0" x2="100" y2="0"/>
+          <line x1="0" y1="-100" x2="0" y2="-6"/><line x1="0" y1="6" x2="0" y2="100"/>
+          <circle r="15"/><circle r="40"/><circle r="70"/>
+        </g>
+      </svg>
+    </div>
+    <div id="stageMsg">El video aparecerá aquí<br>(conecta la cámara en el panel Cámara)</div>
+    <div id="info" class="ovl" style="display:none"></div>
+    <div id="capOvl" class="ovl"></div>
+    <div id="drvMsg" class="ovl"></div>
+    <canvas id="histo" width="256" height="80" title="Histograma (luminancia, escala log)"></canvas>
+    <div id="tools">
+      <button id="zOut" title="Alejar">&minus;</button>
+      <button id="zReset" title="Encajar">1:1</button>
+      <button id="zIn" title="Acercar">+</button>
+      <button id="tReticle" title="Retícula">&#8982;</button>
+      <button id="tHisto" class="active" title="Histograma">&#9636;</button>
+      <button id="tFull" title="Pantalla completa">&#9974;</button>
+    </div>
   </div>
 
   <div id="side">
@@ -118,33 +183,51 @@
       <div class="panel-body">
         <div class="row">
           <select id="camDevice" style="flex:1"></select>
-          <button id="camConnect" class="primary" title="Conectar/Desconectar" style="font-size:18px;line-height:1">&#9654;</button>
-          <button id="camStream" class="active" title="Vista previa (stream)" style="font-size:18px;line-height:1">&#128247;</button>
+          <button id="camConnect" class="primary icon" title="Conectar">&#9654;</button>
+          <button id="camStream" class="icon" title="Vista previa (stream)">&#128247;</button>
         </div>
         <div id="camProps"></div>
-        <div id="camViewSection">
-          <h3 style="font-size:11px;margin:12px 0 6px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;gap:8px;">Vista previa (solo navegador)<span class="grow"></span><button id="vReset" title="Restablecer valores" style="font-size:11px;padding:2px 6px;">&#8634;</button><button id="vBypass" title="Desactivar filtros" style="font-size:11px;padding:2px 6px;">&#9898;</button></h3>
-          <div class="row"><label>Brillo</label><input type="range" id="vBright" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vBrightV">1.00</span></div>
-          <div class="row"><label>Contraste</label><input type="range" id="vContrast" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vContrastV">1.00</span></div>
-          <div class="row"><label>Gamma</label><input type="range" id="vGamma" min="0.2" max="3" step="0.05" value="1">
-            <span class="val" id="vGammaV">1.00</span></div>
-          <div class="row"><label>Saturación</label><input type="range" id="vSat" min="0" max="2" step="0.01" value="1">
-            <span class="val" id="vSatV">1.00</span></div>
-        </div>
+        <div class="msg err" id="camErr"></div>
       </div>
     </div>
 
-    <!-- ========================== GRABACIÓN ========================== -->
+    <!-- ========================= VISTA PREVIA ========================= -->
+    <div class="panel open" id="viewPanel">
+      <h2>Vista previa (solo navegador)</h2>
+      <div class="panel-body">
+        <div class="row"><button id="vAuto" title="Ajusta negro/blanco al histograma">Auto-estirar</button>
+          <label style="min-width:0"><input type="checkbox" id="vAutoLive"> continuo</label>
+          <span class="grow"></span>
+          <button id="vReset" title="Restablecer valores">&#8634;</button>
+          <button id="vBypass" title="Desactivar filtros">&#9898;</button></div>
+        <div class="row"><label>Negro</label><input type="range" id="vBlack" min="0" max="1" step="0.002" value="0">
+          <span class="val" id="vBlackV">0.00</span></div>
+        <div class="row"><label>Blanco</label><input type="range" id="vWhite" min="0" max="1" step="0.002" value="1">
+          <span class="val" id="vWhiteV">1.00</span></div>
+        <div class="row"><label>Gamma</label><input type="range" id="vGamma" min="0.2" max="3" step="0.05" value="1">
+          <span class="val" id="vGammaV">1.00</span></div>
+        <div class="row"><label>Brillo</label><input type="range" id="vBright" min="0" max="2" step="0.01" value="1">
+          <span class="val" id="vBrightV">1.00</span></div>
+        <div class="row"><label>Contraste</label><input type="range" id="vContrast" min="0" max="2" step="0.01" value="1">
+          <span class="val" id="vContrastV">1.00</span></div>
+        <div class="row"><label>Saturación</label><input type="range" id="vSat" min="0" max="2" step="0.01" value="1">
+          <span class="val" id="vSatV">1.00</span></div>
+      </div>
+    </div>
+
+    <!-- ===================== GRABACIÓN / CAPTURAS ===================== -->
     <div class="panel open">
-      <h2>Grabación</h2>
+      <h2>Grabación y capturas</h2>
       <div class="panel-body">
         <div class="row">
-          <button id="recStart" class="primary" title="Grabar">&#9654;</button>
+          <button id="recStart" class="primary" title="Grabar video AVI">&#9679; Grabar</button>
           <button id="recStop" class="danger" disabled title="Detener grabación">&#9632;</button>
-          <button id="camSnapshot" disabled title="Instantánea FITS" style="font-size:18px;line-height:1">&#128248;</button>
           <span id="recDur" class="msg"></span>
+        </div>
+        <div class="row">
+          <button id="camSnapshot" disabled title="Instantánea FITS con la exposición de captura">&#128248; Instantánea</button>
+          <button id="capAbort" class="danger" style="display:none">Cancelar</button>
+          <span id="capMsg" class="msg"></span>
         </div>
         <div id="recList"></div>
       </div>
@@ -156,9 +239,9 @@
       <div class="panel-body">
         <div class="row">
           <select id="telDevice" style="flex:1"></select>
-          <button id="telConnect" class="primary" title="Conectar/Desconectar" style="font-size:18px;line-height:1">&#9654;</button>
+          <button id="telConnect" class="primary icon" title="Conectar">&#9654;</button>
           <button id="telStop" title="Parar movimiento">&#9632;</button>
-          <button id="telAbort" class="danger" title="Abortar slew">&#9888;</button>
+          <button id="telAbort" class="danger" title="Abortar goto">&#9888;</button>
         </div>
         <div class="pad">
           <span></span><button data-dir="north">▲</button><span></span>
@@ -166,31 +249,33 @@
           <span></span><button data-dir="south">▼</button><span></span>
         </div>
         <div class="row"><label>Velocidad</label>
-          <select id="rate">
-            <option>GUIDE</option><option>CENTERING</option><option selected>FIND</option><option>MAX</option>
-          </select>
-          <label>Tracking</label>
-          <button id="telTrack">OFF</button></div>
-        <div class="row"><label>Posición</label>
-          <span id="pos">RA: --:--:--  DEC: --°--'--"</span></div>
-        <div class="row"><label>Goto RA (h)</label><input type="number" id="gotoRa" step="0.000001" style="width:110px">
-          <label>DEC (°)</label><input type="number" id="gotoDec" step="0.000001" style="width:110px">
-          <button id="gotoBtn">Ir</button></div>
+          <select id="rate"><option>GUIDE</option><option>CENTERING</option><option>FIND</option><option>MAX</option></select>
+          <label style="min-width:0">Tracking</label><button id="telTrack">OFF</button></div>
+        <div class="coords">
+          <span>RA</span><span id="cRa">--</span><span>DEC</span><span id="cDec">--</span>
+          <span>Alt</span><span id="cAlt">--</span><span>Az</span><span id="cAz">--</span>
+        </div>
+        <div class="msg" id="telState"></div>
+        <h3>Goto</h3>
+        <div class="row"><select id="gotoObj" style="flex:1"><option value="">— objeto —</option></select></div>
+        <div class="row"><label style="min-width:40px">RA</label>
+          <input type="text" id="gotoRa" placeholder="05:35:17 o 5.588" style="flex:1">
+          <label style="min-width:30px">DEC</label>
+          <input type="text" id="gotoDec" placeholder="-05:23:28 o -5.39" style="flex:1"></div>
+        <div class="row"><button id="gotoBtn" class="primary">Ir</button><span class="msg" id="gotoMsg"></span></div>
       </div>
     </div>
 
     <!-- ========================== PROPIEDADES ========================= -->
-    <div class="panel">
-      <h2>Propiedades INDI (dinámicas)</h2>
+    <div class="panel" id="dynPanel">
+      <h2>Propiedades INDI</h2>
       <div class="panel-body">
         <div class="row">
           <select id="dynDevice" style="flex:1"></select>
-          <button id="dynRefresh">Refrescar</button>
+          <input type="text" id="dynFilter" placeholder="filtrar" style="width:110px">
         </div>
-        <table class="dyn" id="dynTable"></table>
+        <div id="dynBody"></div>
       </div>
-    </div>
-
     </div>
 
   </div>
@@ -201,530 +286,640 @@
   <div class="log-popup">
     <div class="log-popup-head">
       <h2>Log</h2>
-      <button id="logScrollBtn" title="Auto-scroll: activo" class="log-btn log-scroll-on">&#8595; Auto</button>
-      <button id="logClear" title="Limpiar log">Limpiar</button>
-      <button id="logFullscreen" title="Abrir log completo en nueva pestaña">Pantalla completa</button>
+      <label class="msg"><input type="checkbox" id="logAuto" checked> auto-scroll</label>
+      <button id="logClear">Limpiar</button>
+      <button id="logFullscreen" title="Abrir log completo en nueva pestaña">Completo</button>
       <button id="logClose" title="Cerrar">&times;</button>
     </div>
-    <div class="log-popup-body" id="logBody">
-      <pre id="logPre"></pre>
-    </div>
+    <div class="log-popup-body" id="logBody"><pre id="logPre"></pre></div>
   </div>
 </div>
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmtBytes = n => n > 1e6 ? (n/1e6).toFixed(1)+" MB" : n > 1e3 ? (n/1e3).toFixed(0)+" kB" : n+" B";
+const fmtDur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60);
+  return (h?h+"h ":"")+m+"m "+String(s%60).padStart(2,"0")+"s"; };
+const deb = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
-// --------------------------------------------------------------- utilidades
+// Errores de JavaScript al log del servidor (visibles en el panel Log).
+window.addEventListener("error", e => {
+  fetch("/api/logs", { method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ level: "ERROR", msg: "JS: " + e.message + " (" + e.filename + ":" + e.lineno + ")" }) }).catch(() => {});
+});
+
+// ------------------------------------------------------------------ API
 async function api(method, url, body) {
   const opts = { method, headers: {} };
   if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const r = await fetch(url, opts);
   let j = null;
   try { j = await r.json(); } catch (e) {}
+  if (r.status === 401 && j && j.auth) { await login(); throw new Error("Token requerido"); }
   if (!r.ok || (j && j.ok === false)) {
     const msg = (j && j.error) || ("HTTP " + r.status);
     fetch("/api/logs", { method: "POST", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({ level: "ERROR", msg }) }).catch(() => {});
+      body: JSON.stringify({ level: "ERROR", msg: method + " " + url + ": " + msg }) }).catch(() => {});
     throw new Error(msg);
   }
   return j && j.data;
 }
-const deb = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-const fmtBytes = n => n > 1e6 ? (n/1e6).toFixed(1)+" MB" : n > 1e3 ? (n/1e3).toFixed(0)+" kB" : n+" B";
-const fmtDur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return (h?h+"h ":"")+m+"m "+String(s%60).padStart(2,"0")+"s"; };
-
-// --------------------------------------------------------------- log popup
-let _logUnseenCount = 0;
-let _logAutoScroll = true;
-let _inErrorBlock = false;
-const _logBadge = $("logBadge");
-const _logOverlay = $("logOverlay");
-const _logPre = $("logPre");
-const _logBody = $("logBody");
-const _logScrollBtn = $("logScrollBtn");
-const _LOG_TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/;
-
-function _pushLog(level, msg) {
-  const now = new Date().toLocaleTimeString("es-ES");
-  const line = now + " | " + level.padEnd(7) + " | " + msg;
-  _appendLogLine(line);
-  if (level === "ERROR" || level === "WARNING") {
-    _logUnseenCount++;
-    _logBadge.textContent = _logUnseenCount;
+let _loginShown = false;
+async function login() {
+  if (_loginShown) return; _loginShown = true;
+  const token = prompt("Token de acceso de Pi-Telescope:");
+  if (token) {
+    const r = await fetch("/api/login", { method: "POST", headers: {"Content-Type":"application/json"},
+                                          body: JSON.stringify({ token }) });
+    if (r.ok) { location.reload(); return; }
+    alert("Token incorrecto");
   }
+  _loginShown = false;
 }
-
-function _appendLogLine(line) {
-  const isNewEntry = _LOG_TS_RE.test(line);
-  if (isNewEntry) _inErrorBlock = false;
-
-  const span = document.createElement("span");
-  span.className = "log-line";
-  if (_inErrorBlock || line.includes("| ERROR ")) {
-    span.classList.add("log-error");
-    if (isNewEntry && line.includes("| ERROR ")) _inErrorBlock = true;
-  } else if (line.includes("| WARNING ")) {
-    span.classList.add("log-warning");
-  }
-  span.textContent = line;
-  _logPre.appendChild(span);
-  _logPre.appendChild(document.createTextNode("\n"));
-  if (_logAutoScroll) _logBody.scrollTop = _logBody.scrollHeight;
-}
-
-function _clearLog() {
-  _logPre.textContent = "";
-  _inErrorBlock = false;
-  _logUnseenCount = 0;
-  _logBadge.textContent = "";
-  fetch("/api/logs/clear", { method: "POST" }).catch(() => {});
-}
-
-function _updateScrollBtn() {
-  _logScrollBtn.className = _logAutoScroll ? "log-scroll-on" : "log-scroll-off";
-  _logScrollBtn.title = _logAutoScroll ? "Auto-scroll: activo (click para desactivar)" : "Auto-scroll: inactivo (click para activar)";
-}
-
-_logBody.addEventListener("scroll", () => {
-  const atBottom = _logBody.scrollHeight - _logBody.scrollTop - _logBody.clientHeight < 40;
-  if (!atBottom && _logAutoScroll) {
-    _logAutoScroll = false;
-    _updateScrollBtn();
-  }
-});
-
-_logScrollBtn.addEventListener("click", () => {
-  _logAutoScroll = !_logAutoScroll;
-  if (_logAutoScroll) _logBody.scrollTop = _logBody.scrollHeight;
-  _updateScrollBtn();
-});
-
-$("logBtn").onclick = () => { _logOverlay.classList.add("open"); _logUnseenCount = 0; _logBadge.textContent = ""; _updateScrollBtn(); };
-$("logClose").onclick = () => _logOverlay.classList.remove("open");
-_logOverlay.onclick = e => { if (e.target === _logOverlay) _logOverlay.classList.remove("open"); };
-$("logClear").onclick = _clearLog;
-$("logFullscreen").onclick = () => window.open("/api/logs/raw", "_blank");
-
-// ------------------------------------------------------------- canvas / vista
-const view = $("view"), ctx = view.getContext("2d");
-
-function fit() {
-  view.width = view.clientWidth || innerWidth;
-  view.height = view.clientHeight || innerHeight;
-}
-window.addEventListener("resize", deb(fit, 120));
+const act = (fn, errEl) => async function(...a) {
+  if (errEl) { errEl.textContent = ""; errEl.classList.remove("err"); }
+  try { await fn.apply(this, a); } catch (e) { if (errEl) { errEl.textContent = e.message; errEl.classList.add("err"); } }
+};
 
 // --------------------------------------------------------------- acordeón
 document.querySelectorAll(".panel h2").forEach(h2 => {
-  h2.addEventListener("click", () => h2.closest(".panel").classList.toggle("open"));
+  h2.addEventListener("click", () => {
+    const p = h2.closest(".panel"); p.classList.toggle("open");
+    if (p.id === "dynPanel" && p.classList.contains("open")) loadDyn();
+  });
 });
 
-function setGamma(exp) {
-  const f = document.querySelector("#gamma feFuncR");
-  f.setAttribute("exponent", exp);
-}
+// ------------------------------------------------------------ modo nocturno
+function setNight(on) { document.documentElement.classList.toggle("night", on); $("nightBtn").classList.toggle("active", on); store.set("night", on); }
+$("nightBtn").onclick = () => setNight(!document.documentElement.classList.contains("night"));
+setNight(store.get("night", false));
 
-function _drawFilters() {
-  if (_bypassActive) { ctx.filter = "none"; return; }
-  const b = $("vBright").value, c = $("vContrast").value, s = $("vSat").value;
-  ctx.filter = "url(#gamma) brightness(" + b + ") contrast(" + c + ") saturate(" + s + ")";
-}
+// ------------------------------------------------------------------ vídeo
+// Long-polling de /stream/frame?next=1: el servidor responde con el siguiente
+// frame nuevo, así que se pide uno tras otro sin duplicados.
+const view = $("view");
+let _videoOn = false, _videoGen = 0, _frameTimes = [];
 
-// --- Streaming via frame polling (low CPU, works in all browsers) ---
-// Each poll fetches the latest JPEG from /stream/frame. On a LAN at 10fps,
-// the per-request overhead is negligible (<1ms). No persistent connection,
-// no threads held by Flask — each request is fast and done.
-
-let _pollActive = false;
-let _pendingFrame = false;
-
-async function _pollFrame() {
-  if (!_pollActive) return;
-  if (_pendingFrame) return;
-  _pendingFrame = true;
-  try {
-    const resp = await fetch("/stream/frame");
-    if (resp.status === 204) {
-      _pendingFrame = false;
-      if (_pollActive) requestAnimationFrame(_pollFrame);
-      return;
+async function _videoLoop(gen) {
+  while (_videoOn && gen === _videoGen) {
+    try {
+      const resp = await fetch("/stream/frame?next=1", { cache: "no-store" });
+      if (resp.status !== 200) { await sleep(500); continue; }
+      const url = URL.createObjectURL(await resp.blob());
+      if (!_videoOn || gen !== _videoGen) { URL.revokeObjectURL(url); break; }
+      const old = view.src;
+      view.src = url;
+      await view.decode().catch(() => {});
+      if (old) URL.revokeObjectURL(old);
+      const now = performance.now();
+      _frameTimes.push(now);
+      while (_frameTimes.length && now - _frameTimes[0] > 3000) _frameTimes.shift();
+    } catch (e) {
+      await sleep(1000);
     }
-    const blob = await resp.blob();
-    const bmp = await createImageBitmap(blob);
-    if (_pollActive) {
-      _drawFilters();
-      ctx.drawImage(bmp, 0, 0, view.width, view.height);
-      if ($("stageMsg").style.display !== "none") $("stageMsg").style.display = "none";
-    }
-    bmp.close();
-  } catch (e) {
-    console.warn("frame poll error:", e);
   }
-  _pendingFrame = false;
-  if (_pollActive) requestAnimationFrame(_pollFrame);
 }
-
 function startVideo() {
-  if (_pollActive) return;
-  _pollActive = true;
+  if (_videoOn) return;
+  _videoOn = true; _frameTimes = [];
   $("stageMsg").style.display = "none";
-  requestAnimationFrame(_pollFrame);
+  _videoLoop(++_videoGen);
 }
-
 function stopVideo() {
-  _pollActive = false;
-  _pendingFrame = false;
-  ctx.clearRect(0, 0, view.width || innerWidth, view.height || innerHeight);
+  _videoOn = false;
+  if (view.src) URL.revokeObjectURL(view.src);
+  view.removeAttribute("src");
   $("stageMsg").style.display = "";
 }
+function clientFps() {
+  const n = _frameTimes.length;
+  return n > 1 ? (n - 1) * 1000 / (_frameTimes[n - 1] - _frameTimes[0]) : 0;
+}
 
-["vBright","vContrast","vSat"].forEach(id => $(id).oninput = () =>
-  $(id + "V").textContent = Number($(id).value).toFixed(2));
-$("vGamma").oninput = function(){ $("vGammaV").textContent = Number(this.value).toFixed(2); setGamma(this.value); };
-function _resetView() {
-  $("vBright").value = 1; $("vContrast").value = 1; $("vGamma").value = 1; $("vSat").value = 1;
-  ["vBright","vContrast","vSat"].forEach(id => $(id + "V").textContent = "1.00");
-  $("vGammaV").textContent = "1.00"; setGamma(1);
+// --------------------------------------------------- zoom / retícula / pantalla
+const stage = $("stage"), viewport = $("viewport");
+let zoom = 1, panX = 0, panY = 0;
+function applyZoom() {
+  if (zoom <= 1) { zoom = 1; panX = panY = 0; }
+  viewport.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + zoom + ")";
+  $("zReset").textContent = zoom === 1 ? "1:1" : zoom.toFixed(1) + "×";
 }
-let _bypassActive = false;
-function _setBypass() {
-  _bypassActive = !_bypassActive;
-  $("vBypass").style.color = _bypassActive ? "var(--accent)" : "";
-  $("vBypass").title = _bypassActive ? "Activar filtros" : "Desactivar filtros";
-  ["vBright","vContrast","vGamma","vSat"].forEach(id => $(id).disabled = _bypassActive);
+$("zIn").onclick = () => { zoom = Math.min(16, zoom * 1.5); panX *= 1.5; panY *= 1.5; applyZoom(); };
+$("zOut").onclick = () => { zoom /= 1.5; panX /= 1.5; panY /= 1.5; applyZoom(); };
+$("zReset").onclick = () => { zoom = 1; applyZoom(); };
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  zoom = Math.min(16, zoom * f); panX *= f; panY *= f; applyZoom();
+}, { passive: false });
+let _drag = null;
+stage.addEventListener("pointerdown", e => {
+  if (zoom <= 1 || e.target.closest("#tools")) return;
+  _drag = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener("pointermove", e => { if (_drag) { panX = e.clientX - _drag.x; panY = e.clientY - _drag.y; applyZoom(); } });
+stage.addEventListener("pointerup", () => _drag = null);
+function setStageClass(cls, btn, key, on) {
+  stage.classList.toggle(cls, on); btn.classList.toggle("active", on); store.set(key, on);
 }
-$("vReset").onclick = _resetView;
-$("vBypass").onclick = _setBypass;
-fit();
+$("tReticle").onclick = () => setStageClass("reticle", $("tReticle"), "reticle", !stage.classList.contains("reticle"));
+$("tHisto").onclick = () => setStageClass("histo", $("tHisto"), "histo", !stage.classList.contains("histo"));
+setStageClass("reticle", $("tReticle"), "reticle", store.get("reticle", false));
+setStageClass("histo", $("tHisto"), "histo", store.get("histo", true));
+$("tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {});
+
+// ------------------------------------------------------- filtros de vista
+// Niveles (negro/blanco) y gamma con un filtro SVG; brillo/contraste/saturación
+// con filtros CSS. Solo cambian lo que se ve, no la imagen del servidor.
+const _VIEW = { vBlack: 0, vWhite: 1, vGamma: 1, vBright: 1, vContrast: 1, vSat: 1 };
+let _bypass = false;
+function applyFilters() {
+  const b = +$("vBlack").value, w = Math.max(+$("vWhite").value, b + 0.002);
+  const slope = 1 / (w - b);
+  document.querySelectorAll("#levels feComponentTransfer:first-child > *")
+    .forEach(f => { f.setAttribute("slope", slope); f.setAttribute("intercept", -b * slope); });
+  document.querySelectorAll("#levels feComponentTransfer:last-child > *")
+    .forEach(f => f.setAttribute("exponent", 1 / +$("vGamma").value));
+  view.style.filter = _bypass ? "none" : "url(#levels) brightness(" + $("vBright").value +
+    ") contrast(" + $("vContrast").value + ") saturate(" + $("vSat").value + ")";
+  Object.keys(_VIEW).forEach(id => $(id + "V").textContent = Number($(id).value).toFixed(2));
+}
+function saveView() { const v = {}; Object.keys(_VIEW).forEach(id => v[id] = +$(id).value); store.set("view", v); }
+Object.keys(_VIEW).forEach(id => $(id).oninput = () => { applyFilters(); saveView(); });
+$("vReset").onclick = () => { Object.entries(_VIEW).forEach(([id, v]) => $(id).value = v); $("vAutoLive").checked = false; applyFilters(); saveView(); };
+$("vBypass").onclick = () => {
+  _bypass = !_bypass;
+  $("vBypass").classList.toggle("active", _bypass);
+  $("vBypass").title = _bypass ? "Activar filtros" : "Desactivar filtros";
+  applyFilters();
+};
+Object.entries(store.get("view", {})).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+applyFilters();
+
+// --------------------------------------------------------------- histograma
+const hcv = document.createElement("canvas"), hctx = hcv.getContext("2d", { willReadFrequently: true });
+const hg = $("histo").getContext("2d");
+let _hist = null;
+function computeHist() {
+  if (!_videoOn || !view.naturalWidth) return null;
+  const w = 200, h = Math.max(1, Math.round(200 * view.naturalHeight / view.naturalWidth));
+  hcv.width = w; hcv.height = h;
+  hctx.drawImage(view, 0, 0, w, h);
+  const d = hctx.getImageData(0, 0, w, h).data, bins = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) bins[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+  return { bins, total: w * h };
+}
+function percentile(hist, p) {
+  let acc = 0; const target = hist.total * p;
+  for (let i = 0; i < 256; i++) { acc += hist.bins[i]; if (acc >= target) return i / 255; }
+  return 1;
+}
+function drawHist() {
+  const c = $("histo"), W = c.width, H = c.height;
+  hg.clearRect(0, 0, W, H);
+  if (!_hist) return;
+  const max = Math.log1p(Math.max(..._hist.bins));
+  hg.fillStyle = "#9fc6ff";
+  for (let i = 0; i < 256; i++) {
+    const v = Math.log1p(_hist.bins[i]) / max * (H - 4);
+    hg.fillRect(i * W / 256, H - v, Math.ceil(W / 256), v);
+  }
+  hg.fillStyle = "#ff4d4d";
+  hg.fillRect(+$("vBlack").value * W, 0, 1, H);
+  hg.fillRect(+$("vWhite").value * W - 1, 0, 1, H);
+}
+function autoStretch() {
+  if (!_hist) return;
+  const b = percentile(_hist, 0.005), w = Math.max(percentile(_hist, 0.9995), b + 0.02);
+  $("vBlack").value = b; $("vWhite").value = w;
+  applyFilters(); saveView();
+}
+$("vAuto").onclick = () => { _hist = computeHist(); autoStretch(); drawHist(); };
+setInterval(() => {
+  const needed = stage.classList.contains("histo") || $("vAutoLive").checked;
+  _hist = needed ? computeHist() : null;
+  if ($("vAutoLive").checked) autoStretch();
+  drawHist();
+}, 700);
 
 // ------------------------------------------------------------------ cámara
-let camBusy = false;
-async function camAction(action) {
-  if (camBusy) return; camBusy = true;
-  try { await api("POST", "/api/camera/" + action); } catch (e) {}
-  finally { camBusy = false; }
-}
-$("camConnect").onclick = async function(){
-  const wasConnected = this.textContent.trim() === "\u23F9";
+$("camConnect").onclick = act(async function() {
   this.disabled = true;
-  try {
-    if (wasConnected) await api("POST", "/api/camera/disconnect");
-    else await api("POST", "/api/camera/connect");
-  } catch (e) {}
-  this.disabled = false;
-};
-$("camStream").onclick = async function(){
-  try {
-    if (this.classList.contains("active")) await api("POST", "/api/camera/stream/stop");
-    else await api("POST", "/api/camera/stream/start");
-  } catch (e) {}
-};
-$("camSnapshot").onclick = async function(){
-  this.disabled = true;
-  try { await api("POST", "/api/camera/snapshot", {}); _pushLog("INFO", "Instantánea guardada"); }
-  catch (e) {}
-  this.disabled = false;
-};
+  try { await api("POST", "/api/camera/" + (_cam && _cam.connected ? "disconnect" : "connect")); }
+  finally { this.disabled = false; }
+}, $("camErr"));
+$("camStream").onclick = act(async () => {
+  await api("POST", "/api/camera/stream/" + (_cam && _cam.streaming ? "stop" : "start"));
+}, $("camErr"));
+$("camSnapshot").onclick = act(async () => { await api("POST", "/api/camera/snapshot", {}); }, $("capMsg"));
+$("capAbort").onclick = act(async () => { await api("POST", "/api/camera/snapshot/abort"); }, $("capMsg"));
+$("camDevice").onchange = act(async function() { await api("POST", "/api/camera/device", { device: this.value }); }, $("camErr"));
 
-// ---- controles dinámicos de cámara (construidos desde INDI) ----
-const _camPropState = {};
-const _SKIP_PROPS = new Set(["resolution_width", "resolution_height"]);
-const _CAM_LABELS = {
-  exposure: "Exposición", gain: "Gain", offset: "Offset",
-  temperature: "Temperatura", stream_exposure: "Exp. stream",
-  binning: "Binning", frame_type: "Tipo de frame",
-};
-const _CAM_ORDER = ["frame_type", "exposure", "stream_exposure", "binning", "gain", "offset", "temperature"];
-function _camPropKey(name) { return "cp_" + name; }
-function _sendProp(name, value) {
-  api("POST", "/api/camera/property", { name, value }).catch(() => {});
+// ---- controles de cámara construidos desde INDI ----
+const _CAM_LABELS = { exposure: "Exp. captura", stream_exposure: "Exp. stream", gain: "Gain", offset: "Offset",
+  temperature: "Temperatura", binning: "Binning", frame_type: "Tipo de frame" };
+const _CAM_ORDER = ["exposure", "stream_exposure", "gain", "offset", "binning", "frame_type", "temperature"];
+const _EXPOSURE_PRESETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300];
+const _camSig = {};
+function sendCamProp(name, value) { return act(() => api("POST", "/api/camera/property", { name, value }), $("camErr"))(); }
+function fmtNum(v, step) { return (+v).toFixed(step >= 1 ? 0 : 2); }
+
+function camRow(name, info) {
+  const row = document.createElement("div"); row.className = "row"; row.dataset.prop = name;
+  const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || info.label || name;
+  row.appendChild(lbl);
+  if (info.options) {
+    const sel = document.createElement("select"); sel.style.flex = "1";
+    for (const [k, v] of Object.entries(info.options)) sel.add(new Option(v, k));
+    sel.onchange = () => sendCamProp(name, sel.value);
+    row.appendChild(sel);
+  } else if (name.includes("exposure")) {
+    // Número + valores rápidos: un slider lineal 0–3600 s no permite elegir 0,5 s.
+    const inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.style.flex = "1";
+    inp.min = info.min; if (info.max > info.min) inp.max = info.max;
+    const sel = document.createElement("select"); sel.title = "Valores rápidos";
+    sel.add(new Option("s", ""));
+    _EXPOSURE_PRESETS.filter(p => p >= info.min && (info.max <= info.min || p <= info.max))
+      .forEach(p => sel.add(new Option(p, p)));
+    const send = () => { if (inp.value !== "") sendCamProp(name, parseFloat(inp.value)); };
+    inp.onchange = send;
+    sel.onchange = () => { if (sel.value) { inp.value = sel.value; send(); } sel.value = ""; };
+    row.appendChild(inp); row.appendChild(sel);
+  } else {
+    const rng = document.createElement("input"); rng.type = "range";
+    rng.min = info.min; rng.max = info.max; rng.step = info.step > 0 ? info.step : "any";
+    const val = document.createElement("span"); val.className = "val";
+    rng.oninput = () => val.textContent = fmtNum(rng.value, info.step);
+    rng.onchange = deb(() => sendCamProp(name, parseFloat(rng.value)), 250);
+    row.appendChild(rng); row.appendChild(val);
+  }
+  return row;
 }
-function buildCamProps(props) {
+function renderCamProps(props) {
   const c = $("camProps");
-  if (!props) { c.innerHTML = ""; return; }
-  const prevFocus = document.activeElement && document.activeElement.closest("#camProps");
-  const prevName = prevFocus && prevFocus.dataset && prevFocus.dataset.propname;
-  const ordered = Object.entries(props).sort((a, b) => {
-    const ai = _CAM_ORDER.indexOf(a[0]), bi = _CAM_ORDER.indexOf(b[0]);
-    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-  });
-  for (const [name, info] of ordered) {
-    if (_SKIP_PROPS.has(name)) continue;
-    if (_camPropState[name] && JSON.stringify(_camPropState[name]) === JSON.stringify(info)) continue;
-    _camPropState[name] = info;
-    let row = c.querySelector('[data-propname="'+name+'"]');
-    if (info.options) {
-      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
-      row.innerHTML = "";
-      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || name; row.appendChild(lbl);
-      const sel = document.createElement("select"); sel.style.flex = "1";
-      for (const [k, v] of Object.entries(info.options)) {
-        const o = document.createElement("option"); o.value = k; o.textContent = v; sel.appendChild(o);
-      }
-      sel.value = (info.value && info.value[0]) || "";
-      sel.onchange = () => _sendProp(name, sel.value);
-      row.appendChild(sel);
-    } else if (info.readonly) {
-      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
-      row.innerHTML = "";
-      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || info.label || name; row.appendChild(lbl);
-      const val = document.createElement("span"); val.className = "val"; val.style.flex = "1";
-      val.textContent = info.step < 1 ? (+info.value).toFixed(2) : (+info.value).toFixed(0);
-      row.appendChild(val);
-    } else {
-      if (!row) { row = document.createElement("div"); row.className = "row"; row.dataset.propname = name; c.appendChild(row); }
-      row.innerHTML = "";
-      const lbl = document.createElement("label"); lbl.textContent = _CAM_LABELS[name] || info.label || name; row.appendChild(lbl);
-      const rng = document.createElement("input"); rng.type = "range";
-      rng.min = info.min; rng.max = info.max; rng.step = info.step; rng.value = info.value;
-      rng.style.flex = "1";
-      const val = document.createElement("span"); val.className = "val"; val.textContent = info.value;
-      rng.oninput = () => val.textContent = (+rng.value).toFixed(info.step < 1 ? 2 : 0);
-      rng.onchange = deb(() => _sendProp(name, parseFloat(rng.value)), 250);
-      row.appendChild(rng); row.appendChild(val);
+  const names = Object.keys(props || {}).filter(n => !n.startsWith("resolution_"))
+    .sort((a, b) => (_CAM_ORDER.indexOf(a) + 1 || 99) - (_CAM_ORDER.indexOf(b) + 1 || 99));
+  for (const name of names) {
+    const info = props[name];
+    const sig = JSON.stringify([info.min, info.max, info.step, info.options]);
+    let row = c.querySelector('[data-prop="' + name + '"]');
+    if (!row || _camSig[name] !== sig) {
+      const fresh = camRow(name, info);
+      if (row) c.replaceChild(fresh, row); else c.appendChild(fresh);
+      row = fresh; _camSig[name] = sig;
     }
+    const inp = row.querySelector("input, select");
+    if (document.activeElement === inp) continue;
+    if (info.options) inp.value = (info.value && info.value[0]) || "";
+    else if (inp.type === "number") inp.value = +(+info.value).toPrecision(6);
+    else { inp.value = info.value; row.querySelector(".val").textContent = fmtNum(info.value, info.step); }
   }
-}
-function updateCamProps(props) {
-  if (!props) return;
-  for (const [name, info] of Object.entries(props)) {
-    if (_SKIP_PROPS.has(name)) continue;
-    const row = $('camProps').querySelector('[data-propname="'+name+'"]');
-    if (!row) continue;
-    if (info.options) {
-      const sel = row.querySelector("select");
-      if (sel && document.activeElement !== sel) sel.value = (info.value && info.value[0]) || "";
-    } else if (info.readonly) {
-      const val = row.querySelector(".val");
-      if (val) val.textContent = info.step < 1 ? (+info.value).toFixed(2) : (+info.value).toFixed(0);
-    } else {
-      const rng = row.querySelector("input[type=range]");
-      const valSpan = row.querySelector(".val");
-      if (rng && document.activeElement !== rng) { rng.value = info.value; if (valSpan) valSpan.textContent = (+info.value).toFixed(info.step < 1 ? 2 : 0); }
-    }
-  }
+  c.querySelectorAll("[data-prop]").forEach(r => { if (!names.includes(r.dataset.prop)) { r.remove(); delete _camSig[r.dataset.prop]; } });
 }
 
 // -------------------------------------------------------------- telescopio
-let telDir = null;
+// Paro de seguridad: mientras el botón está pulsado se repite /move cada 300 ms;
+// si el servidor deja de recibirlo (red caída, pestaña cerrada) para la montura.
+let _telDir = null, _telBeat = null;
+function telMove(dir) {
+  telStopMove(false);
+  _telDir = dir;
+  const send = () => api("POST", "/api/telescope/move", { dir }).catch(() => {});
+  send(); _telBeat = setInterval(send, 300);
+}
+function telStopMove(sendStop = true) {
+  if (_telBeat) { clearInterval(_telBeat); _telBeat = null; }
+  if (_telDir && sendStop) api("POST", "/api/telescope/stop").catch(() => {});
+  _telDir = null;
+}
 document.querySelectorAll(".pad button[data-dir]").forEach(btn => {
-  const dir = btn.dataset.dir;
-  btn.addEventListener("pointerdown", () => { telDir = dir; api("POST", "/api/telescope/move", { dir }); });
-  btn.addEventListener("pointerup", () => { telDir = null; api("POST", "/api/telescope/stop"); });
-  btn.addEventListener("pointerleave", () => { if (telDir === dir) { telDir = null; api("POST", "/api/telescope/stop"); } });
+  btn.addEventListener("pointerdown", e => { e.preventDefault(); btn.setPointerCapture(e.pointerId); telMove(btn.dataset.dir); });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, () => telStopMove()));
+  btn.addEventListener("contextmenu", e => e.preventDefault());
 });
-$("telConnect").onclick = async function(){
+window.addEventListener("blur", () => telStopMove());
+document.addEventListener("visibilitychange", () => { if (document.hidden) telStopMove(); });
+
+$("telConnect").onclick = act(async function() {
   this.disabled = true;
-  try {
-    const wasConnected = this.textContent.trim() === "\u23F9";
-    if (wasConnected) await api("POST", "/api/telescope/disconnect");
-    else await api("POST", "/api/telescope/connect");
-  } catch (e) {}
-  this.disabled = false;
-};
-$("telStop").onclick = () => api("POST", "/api/telescope/stop").catch(() => {});
+  try { await api("POST", "/api/telescope/" + (_tel && _tel.connected ? "disconnect" : "connect")); }
+  finally { this.disabled = false; }
+}, $("telState"));
+$("telStop").onclick = () => { telStopMove(false); api("POST", "/api/telescope/stop").catch(() => {}); };
 $("telAbort").onclick = () => api("POST", "/api/telescope/abort").catch(() => {});
-$("rate").onchange = () =>
-  api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
-$("telTrack").onclick = () => {
-  const btn = $("telTrack");
-  api("POST", "/api/telescope/tracking", { on: !btn.textContent.includes("ON") })
-     .catch(() => {});
+$("rate").onchange = () => api("POST", "/api/telescope/rate", { rate: $("rate").value }).catch(() => {});
+$("telTrack").onclick = () => api("POST", "/api/telescope/tracking", { on: !(_tel && _tel.tracking === "On") }).catch(() => {});
+$("telDevice").onchange = act(async function() { await api("POST", "/api/telescope/device", { device: this.value }); }, $("telState"));
+
+// ---- goto: sexagesimal o decimal, y catálogo de objetos (J2000) ----
+function parseAngle(text) {
+  const t = String(text).trim().replace(/[hdms°'"]/gi, " ").trim();
+  if (!t) return NaN;
+  const neg = t.startsWith("-");
+  const parts = t.replace(/^[+-]/, "").trim().split(/[\s:]+/).map(Number);
+  if (parts.some(isNaN)) return NaN;
+  const v = parts[0] + (parts[1] || 0) / 60 + (parts[2] || 0) / 3600;
+  return neg ? -v : v;
+}
+const CATALOG = [
+  ["M1 Nebulosa del Cangrejo", 5.5755, 22.015], ["M3 Cúmulo globular", 13.7034, 28.377],
+  ["M8 Nebulosa de la Laguna", 18.0605, -24.387], ["M13 Cúmulo de Hércules", 16.6948, 36.461],
+  ["M16 Nebulosa del Águila", 18.3129, -13.791], ["M17 Nebulosa Omega", 18.3471, -16.172],
+  ["M20 Nebulosa Trífida", 18.0433, -23.030], ["M22 Cúmulo globular", 18.6066, -23.905],
+  ["M27 Nebulosa Dumbbell", 19.9934, 22.721], ["M31 Galaxia de Andrómeda", 0.7123, 41.269],
+  ["M33 Galaxia del Triángulo", 1.5641, 30.660], ["M35 Cúmulo abierto", 6.1483, 24.333],
+  ["M42 Nebulosa de Orión", 5.5881, -5.391], ["M44 El Pesebre", 8.6700, 19.667],
+  ["M45 Pléyades", 3.7833, 24.117], ["M51 Galaxia del Remolino", 13.4983, 47.195],
+  ["M57 Nebulosa del Anillo", 18.8932, 33.029], ["M81 Galaxia de Bode", 9.9259, 69.065],
+  ["M82 Galaxia del Cigarro", 9.9319, 69.680], ["M92 Cúmulo globular", 17.2854, 43.136],
+  ["M97 Nebulosa del Búho", 11.2466, 55.019], ["M101 Galaxia del Molinete", 14.0535, 54.349],
+  ["M104 Galaxia del Sombrero", 12.6664, -11.623], ["NGC 869/884 Doble cúmulo", 2.3192, 57.133],
+  ["Albireo", 19.5120, 27.960], ["Aldebarán", 4.5987, 16.509], ["Altair", 19.8464, 8.868],
+  ["Antares", 16.4901, -26.432], ["Arturo", 14.2610, 19.182], ["Betelgeuse", 5.9195, 7.407],
+  ["Capella", 5.2782, 45.998], ["Deneb", 20.6905, 45.280], ["Espiga", 13.4199, -11.161],
+  ["Mizar", 13.3988, 54.925], ["Polaris", 2.5303, 89.264], ["Pólux", 7.7553, 28.026],
+  ["Proción", 7.6550, 5.225], ["Régulo", 10.1395, 11.967], ["Rigel", 5.2423, -8.202],
+  ["Sirio", 6.7525, -16.716], ["Vega", 18.6156, 38.784],
+];
+// La montura trabaja en coordenadas de la fecha (EOD): precesión aproximada desde J2000.
+function precess(raH, decD) {
+  const years = (Date.now() - Date.UTC(2000, 0, 1, 12)) / 31557600000;
+  const ra = raH * Math.PI / 12, dec = decD * Math.PI / 180;
+  const dRaSec = (3.075 + 1.336 * Math.sin(ra) * Math.tan(dec)) * years;
+  const dDecArcsec = 20.04 * Math.cos(ra) * years;
+  return [((raH + dRaSec / 3600) % 24 + 24) % 24, Math.max(-90, Math.min(90, decD + dDecArcsec / 3600))];
+}
+function fmtSexa(v, hours) {
+  const sign = v < 0 ? "-" : (hours ? "" : "+"); v = Math.abs(v);
+  let d = Math.floor(v), m = Math.floor((v - d) * 60), s = Math.round(((v - d) * 60 - m) * 60);
+  if (s === 60) { s = 0; m++; } if (m === 60) { m = 0; d++; }
+  return sign + String(d).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+}
+CATALOG.forEach(([name], i) => $("gotoObj").add(new Option(name, i)));
+$("gotoObj").onchange = () => {
+  if ($("gotoObj").value === "") return;
+  const [, ra, dec] = CATALOG[+$("gotoObj").value];
+  const [r, d] = precess(ra, dec);
+  $("gotoRa").value = fmtSexa(r, true); $("gotoDec").value = fmtSexa(d, false);
 };
-$("gotoBtn").onclick = () =>
-  api("POST", "/api/telescope/goto", { ra: +$("gotoRa").value, dec: +$("gotoDec").value })
-     .catch(() => {});
+$("gotoBtn").onclick = act(async () => {
+  const ra = parseAngle($("gotoRa").value), dec = parseAngle($("gotoDec").value);
+  if (!(ra >= 0 && ra < 24) || !(dec >= -90 && dec <= 90)) throw new Error("RA 0–24 h y DEC ±90° (decimal o HH:MM:SS)");
+  await api("POST", "/api/telescope/goto", { ra, dec });
+  $("gotoMsg").textContent = "Goto enviado";
+}, $("gotoMsg"));
 
 // ---------------------------------------------------------------- grabación
-let recT0 = 0;
-$("recStart").onclick = async function(){
-  try { await api("POST", "/api/record/start"); recT0 = Date.now(); loadRecordings(); }
-  catch (e) {}
-};
-$("recStop").onclick = async function(){
-  try { const info = await api("POST", "/api/record/stop"); $("recDur").textContent = fmtDur(info.duration) + " · " + info.frames + " frames"; loadRecordings(); }
-  catch (e) {}
-};
-async function loadRecordings() {
-  try {
-    const data = await api("GET", "/api/recordings");
-    const list = $("recList");
-    list.innerHTML = "";
-    data.files.forEach(f => {
-      const d = document.createElement("div");
-      d.innerHTML = "<a href='/recordings/" + encodeURIComponent(f.name) + "' download>" + f.name + "</a>" +
-        "<span class='grow'></span><span>" + fmtBytes(f.size) + "</span>" +
-        "<button class='danger' data-del='" + f.name + "'>Borrar</button>";
-      d.querySelector("[data-del]").onclick = async function(){
-        try { await api("DELETE", "/api/recordings/" + encodeURIComponent(f.name)); loadRecordings(); }
-        catch (e) { alert(e.message); }
-      };
-      list.appendChild(d);
-    });
-  } catch (e) { console.warn(e); }
-}
-
-// ------------------------------------------------------- propiedades dinámicas
-function renderDyn(device, props) {
-  const t = $("dynTable"); t.innerHTML = "";
-  props.forEach(prop => {
-    if (prop.kind === "blob") return;
-    const tr = document.createElement("tr");
-    const td1 = document.createElement("td");
-    td1.textContent = prop.label || prop.name;
-    td1.title = prop.name;
-    tr.appendChild(td1);
-    const td2 = document.createElement("td");
-    const wrap = document.createElement("div");
-    wrap.style.display = "flex"; wrap.style.gap = "4px";
-    const input = document.createElement(prop.kind === "switch" ? "select" : "input");
-    if (prop.kind === "number") {
-      input.type = "number"; input.step = "any";
-      const first = Object.values(prop.elements)[0];
-      input.value = first ? first.value : 0;
-    } else if (prop.kind === "switch") {
-      Object.keys(prop.elements).forEach(n => {
-        const o = document.createElement("option");
-        o.value = n; o.textContent = n + " (" + prop.elements[n].value + ")";
-        input.appendChild(o);
-      });
-    } else { input.type = "text"; }
-    input.style.flex = "1";
-    const btn = document.createElement("button");
-    btn.textContent = "Enviar";
-    btn.onclick = () => {
-      const values = {};
-      if (prop.kind === "number") {
-        Object.keys(prop.elements).forEach(n => values[n] = parseFloat(input.value));
-      } else if (prop.kind === "switch") { values[input.value] = "On"; }
-      else { Object.keys(prop.elements).forEach(n => values[n] = input.value); }
-      api("POST", "/api/device/" + encodeURIComponent(device) + "/" + encodeURIComponent(prop.name), { values })
-         .catch(e => alert(e.message));
+$("recStart").onclick = act(async () => { await api("POST", "/api/record/start"); }, $("recDur"));
+$("recStop").onclick = act(async () => {
+  const info = await api("POST", "/api/record/stop");
+  $("recDur").textContent = "Guardado: " + fmtDur(info.duration) + " · " + info.frames + " frames";
+}, $("recDur"));
+function renderRecordings(files) {
+  const list = $("recList"); list.innerHTML = "";
+  files.slice().sort((a, b) => b.mtime - a.mtime).forEach(f => {
+    const d = document.createElement("div");
+    d.innerHTML = "<a download></a><span class='grow'></span><span></span><button class='danger'>Borrar</button>";
+    const a = d.querySelector("a");
+    a.href = "/recordings/" + encodeURIComponent(f.name); a.textContent = f.name;
+    d.querySelector("span:not(.grow)").textContent = fmtBytes(f.size);
+    d.querySelector("button").onclick = async () => {
+      if (!confirm("¿Borrar " + f.name + "?")) return;
+      try { await api("DELETE", "/api/recordings/" + encodeURIComponent(f.name)); } catch (e) { alert(e.message); }
     };
-    wrap.appendChild(input); wrap.appendChild(btn);
-    td2.appendChild(wrap);
-    tr.appendChild(td2);
-    t.appendChild(tr);
+    list.appendChild(d);
   });
 }
+
+// ------------------------------------------------------- propiedades INDI
+// Un control por elemento, agrupado por grupo INDI, con el estado en color.
+// Los campos de entrada quedan vacíos (el valor actual está al lado): lo que
+// se deje vacío se envía con su valor actual, así el refresco no pisa lo escrito.
+let _dynData = {}, _dynSig = "";
 async function loadDyn() {
+  if (!$("dynPanel").classList.contains("open")) return;
   try {
     const data = await api("GET", "/api/devices");
-    const sel = $("dynDevice");
-    const names = Object.keys(data.devices || {});
-    const keep = names.includes(sel.value) ? sel.value : names[0];
-    sel.innerHTML = "";
-    names.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
-    sel.value = keep || "";
-    renderDyn(sel.value, data.devices[sel.value] || []);
-    sel.onchange = () => renderDyn(sel.value, data.devices[sel.value] || []);
+    _dynData = data.devices || {};
+    const sel = $("dynDevice"), names = Object.keys(_dynData);
+    if (names.join("|") !== [...sel.options].map(o => o.value).join("|")) {
+      const keep = names.includes(sel.value) ? sel.value : names[0];
+      sel.innerHTML = ""; names.forEach(n => sel.add(new Option(n, n)));
+      sel.value = keep || "";
+    }
+    renderDyn();
   } catch (e) { console.warn(e); }
 }
-$("dynRefresh").onclick = loadDyn;
+$("dynDevice").onchange = () => { _dynSig = ""; renderDyn(); };
+$("dynFilter").oninput = () => { _dynSig = ""; renderDyn(); };
+setInterval(loadDyn, 2000);
 
-// ----------------------------------------------------------- selectores de dispositivo
-let _camDevices = [], _telDevices = [];
-async function loadDevices() {
-  try {
-    const data = await api("GET", "/api/devices/available");
-    const camSel = $("camDevice"), telSel = $("telDevice");
-    _camDevices = data.cameras || [];
-    _telDevices = data.telescopes || [];
-    // Popular selector de cámara
-    const prevCam = camSel.value || data.active_camera;
-    camSel.innerHTML = "";
-    _camDevices.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; camSel.appendChild(o); });
-    if (_camDevices.includes(prevCam)) camSel.value = prevCam;
-    // Popular selector de telescopio
-    const prevTel = telSel.value || data.active_telescope;
-    telSel.innerHTML = "";
-    _telDevices.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; telSel.appendChild(o); });
-    if (_telDevices.includes(prevTel)) telSel.value = prevTel;
-  } catch (e) { console.warn("loadDevices", e); }
+function sendDyn(prop, values) {
+  const device = $("dynDevice").value;
+  api("POST", "/api/device/" + encodeURIComponent(device) + "/" + encodeURIComponent(prop.name), { values })
+    .then(loadDyn).catch(e => alert(prop.name + ": " + e.message));
 }
-$("camDevice").onchange = async function(){
-  try {
-    await api("POST", "/api/camera/device", { device: this.value });
-    _pushLog("INFO", "Cámara cambiada a " + this.value);
-  } catch (e) {}
-};
-$("telDevice").onchange = async function(){
-  try {
-    await api("POST", "/api/telescope/device", { device: this.value });
-    _pushLog("INFO", "Telescopio cambiado a " + this.value);
-  } catch (e) {}
-};
-
-// -------------------------------------------------------------------- logs
-async function loadLogs() {
-  try {
-    const d = await api("GET", "/api/logs?level=");
-    _logPre.textContent = "";
-    _inErrorBlock = false;
-    d.log.split("\n").forEach(line => {
-      if (!line.trim()) return;
-      _appendLogLine(line);
-    });
-  } catch (e) {}
+function renderDyn() {
+  const device = $("dynDevice").value, filt = $("dynFilter").value.trim().toLowerCase();
+  const props = (_dynData[device] || []).filter(p => !filt ||
+    (p.name + " " + p.label + " " + p.group).toLowerCase().includes(filt));
+  const sig = device + "|" + props.map(p => p.name + ":" + Object.keys(p.elements).join(",")).join("|");
+  if (sig !== _dynSig) { buildDyn(props); _dynSig = sig; }
+  props.forEach(updateDynProp);
 }
-
-// ------------------------------------------------------------------ polling
-function setBadge(el, on, text) {
-  el.textContent = text;
-  el.className = "badge " + (on ? "on" : "off");
-}
-let lastCamConn = null, lastTelConn = null;
-async function poll() {
-  try {
-    const s = await api("GET", "/api/status");
-    setBadge($("bIndi"), !!s.indi_connected, "INDI: " + (s.indi_connected ? "conectado" : "apagado"));
-
-    const cam = s.camera;
-    setBadge($("bCam"), cam.connected, "Cámara: " + (cam.connected ? "conectada" : "apagada"));
-    $("camConnect").textContent = cam.connected ? "\u23F9" : "\u25B6";
-    $("camConnect").title = cam.connected ? "Desconectar" : "Conectar";
-    if (cam.streaming) $("camStream").classList.add("active"); else $("camStream").classList.remove("active");
-    $("camStream").style.opacity = cam.streaming ? "1" : ".45";
-    $("camSnapshot").disabled = !cam.connected;
-    $("camViewSection").style.display = cam.connected ? "" : "none";
-    $("camConnect").disabled = false;
-    const wantVideo = cam.connected && cam.streaming;
-    if (wantVideo !== _pollActive) {
-      if (wantVideo) startVideo(); else stopVideo();
+function buildDyn(props) {
+  const body = $("dynBody"); body.innerHTML = "";
+  let group = null;
+  props.forEach(p => {
+    if (p.group !== group) {
+      group = p.group;
+      const g = document.createElement("div"); g.className = "grp"; g.textContent = group || "Sin grupo"; body.appendChild(g);
     }
-    if (lastCamConn !== cam.connected) { lastCamConn = cam.connected; loadDyn(); }
-
-    const tel = s.telescope;
-    setBadge($("bTel"), tel.connected, "Telescopio: " + (tel.connected ? "conectado" : "apagado"));
-    $("telConnect").textContent = tel.connected ? "\u23F9" : "\u25B6";
-    $("telConnect").title = tel.connected ? "Desconectar" : "Conectar";
-    $("telTrack").textContent = (tel.tracking && String(tel.tracking).includes("On")) ? "ON" : "OFF";
-    if (tel.position) $("pos").textContent = "RA: " + tel.position.ra + "  DEC: " + tel.position.dec + "  [" + tel.position.state + "]";
-
-    // reflejar propiedades de cámara desde INDI
-    if (cam.connected && cam.properties) {
-      if (!document.querySelector("#camProps .row")) buildCamProps(cam.properties);
-      else updateCamProps(cam.properties);
-    } else if (!cam.connected) {
-      $("camProps").innerHTML = "";
-      for (const k in _camPropState) delete _camPropState[k];
+    const box = document.createElement("div"); box.className = "prop"; box.dataset.name = p.name;
+    const head = document.createElement("div"); head.className = "prop-head";
+    head.innerHTML = "<span class='dot'></span><span class='name'></span><span class='perm'></span>";
+    head.querySelector(".name").textContent = p.label || p.name;
+    head.querySelector(".name").title = p.name;
+    head.querySelector(".perm").textContent = p.perm === "ro" ? "solo lectura" : "";
+    box.appendChild(head);
+    const writable = p.perm !== "ro";
+    if (p.kind === "switch") {
+      const sw = document.createElement("div"); sw.className = "sw";
+      Object.entries(p.elements).forEach(([n, e]) => {
+        const b = document.createElement("button"); b.textContent = e.label || n; b.dataset.elem = n; b.disabled = !writable;
+        b.onclick = () => {
+          const on = b.classList.contains("active");
+          if (p.rule === "AnyOfMany" || (p.rule === "AtMostOne" && on)) sendDyn(p, { [n]: on ? "Off" : "On" });
+          else sendDyn(p, { [n]: "On" });
+        };
+        sw.appendChild(b);
+      });
+      box.appendChild(sw);
+    } else {
+      const grid = document.createElement("div"); grid.className = "elems";
+      Object.entries(p.elements).forEach(([n, e]) => {
+        const l = document.createElement("span"); l.textContent = e.label || n; l.title = n;
+        const cur = document.createElement("span"); cur.className = "cur"; cur.dataset.elem = n;
+        grid.appendChild(l); grid.appendChild(cur);
+        if (writable && p.kind !== "blob") {
+          const inp = document.createElement("input"); inp.dataset.elem = n;
+          if (p.kind === "number") {
+            inp.type = "number"; inp.step = "any";
+            if (e.min !== undefined && +e.max > +e.min) { inp.min = e.min; inp.max = e.max; }
+          } else inp.type = "text";
+          inp.addEventListener("keydown", ev => { if (ev.key === "Enter") box.querySelector(".send").click(); });
+          grid.appendChild(inp);
+        } else grid.appendChild(document.createElement("span"));
+      });
+      box.appendChild(grid);
+      if (writable && p.kind !== "blob") {
+        const send = document.createElement("button"); send.className = "send"; send.textContent = "Enviar";
+        send.onclick = () => {
+          const cur = (_dynData[$("dynDevice").value] || []).find(q => q.name === p.name) || p;
+          const values = {};
+          box.querySelectorAll("input[data-elem]").forEach(inp => {
+            const n = inp.dataset.elem, v = inp.value !== "" ? inp.value : cur.elements[n].value;
+            values[n] = p.kind === "number" ? parseFloat(v) : v;
+            inp.value = "";
+          });
+          sendDyn(p, values);
+        };
+        box.appendChild(send);
+      }
     }
-
-    const rec = s.recording || {};
-    $("recStart").disabled = rec.recording;
-    $("recStop").disabled = !rec.recording;
-    setBadge($("bRec"), rec.recording, rec.recording ? "Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
-    if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + " · " + rec.frames + " frames";
-  } catch (e) { console.warn("poll", e); }
+    body.appendChild(box);
+  });
 }
-setInterval(poll, 1500);
-setInterval(loadLogs, 4000);
-setInterval(loadRecordings, 6000);
-setInterval(loadDevices, 5000);
+function updateDynProp(p) {
+  const box = $("dynBody").querySelector('.prop[data-name="' + CSS.escape(p.name) + '"]');
+  if (!box) return;
+  const dot = box.querySelector(".dot");
+  dot.className = "dot " + p.state; dot.title = p.state + (p.message ? " · " + p.message : "");
+  Object.entries(p.elements).forEach(([n, e]) => {
+    const sel = '[data-elem="' + CSS.escape(n) + '"]';
+    if (p.kind === "switch") {
+      const b = box.querySelector("button" + sel); if (b) b.classList.toggle("active", e.value === "On");
+    } else {
+      const cur = box.querySelector(".cur" + sel); if (!cur) return;
+      cur.textContent = e.type === "blob" ? fmtBytes(e.size) + " " + (e.format || "")
+        : p.kind === "number" ? +(+e.value).toPrecision(8) : e.value;
+    }
+  });
+}
+
+// -------------------------------------------------------------------- log
+let _unseen = 0, _inError = false;
+const _logPre = $("logPre"), _logBody = $("logBody"), _LOG_TS_RE = /^\d{4}-\d{2}-\d{2} /;
+function appendLog(line) {
+  const isNew = _LOG_TS_RE.test(line);
+  if (isNew) _inError = line.includes("| ERROR ");
+  const span = document.createElement("span");
+  if (_inError) span.className = "log-error";
+  else if (line.includes("| WARNING ")) span.className = "log-warning";
+  span.textContent = line.replace(/\n$/, "") + "\n";
+  _logPre.appendChild(span);
+  if (isNew && (line.includes("| ERROR ") || line.includes("| WARNING ")) && !$("logOverlay").classList.contains("open")) {
+    _unseen++; $("logBadge").textContent = _unseen;
+  }
+  while (_logPre.childNodes.length > 3000) _logPre.removeChild(_logPre.firstChild);
+}
+function scrollLog() { if ($("logAuto").checked) _logBody.scrollTop = _logBody.scrollHeight; }
+$("logBtn").onclick = () => { $("logOverlay").classList.add("open"); _unseen = 0; $("logBadge").textContent = ""; scrollLog(); };
+$("logClose").onclick = () => $("logOverlay").classList.remove("open");
+$("logOverlay").onclick = e => { if (e.target === $("logOverlay")) $("logOverlay").classList.remove("open"); };
+$("logClear").onclick = () => { _logPre.textContent = ""; fetch("/api/logs/clear", { method: "POST" }).catch(() => {}); };
+$("logFullscreen").onclick = () => window.open("/api/logs/raw", "_blank");
+
+// ------------------------------------------------------------------ estado
+let _cam = null, _tel = null;
+function setBadge(el, cls, text) { el.textContent = text; el.className = "badge " + cls; }
+function fillSelect(sel, names, active) {
+  if (document.activeElement === sel) return;
+  if (names.join("|") !== [...sel.options].map(o => o.value).join("|")) {
+    sel.innerHTML = ""; names.forEach(n => sel.add(new Option(n, n)));
+  }
+  if (names.includes(active)) sel.value = active;
+}
+function applyStatus(s) {
+  setBadge($("bIndi"), s.indi_connected ? "on" : "off", "INDI: " + (s.indi_connected ? "conectado" : "sin conexión"));
+  fillSelect($("camDevice"), s.devices.cameras, s.devices.active_camera);
+  fillSelect($("telDevice"), s.devices.telescopes, s.devices.active_telescope);
+
+  const cam = _cam = s.camera;
+  setBadge($("bCam"), cam.connected ? "on" : "off", "Cámara: " + (cam.connected ? "conectada" : "apagada"));
+  $("camConnect").innerHTML = cam.connected ? "&#9209;" : "&#9654;";
+  $("camConnect").title = cam.connected ? "Desconectar" : "Conectar";
+  $("camStream").classList.toggle("active", !!cam.streaming);
+  $("camStream").disabled = !cam.connected;
+  const wantVideo = cam.connected && cam.streaming;
+  if (wantVideo !== _videoOn) { if (wantVideo) startVideo(); else stopVideo(); }
+  if (cam.connected) renderCamProps(cam.properties); else $("camProps").innerHTML = "";
+
+  const info = [];
+  if (wantVideo) {
+    info.push(clientFps().toFixed(1) + " fps");
+    if (view.naturalWidth) info.push(view.naturalWidth + "×" + view.naturalHeight);
+    if (cam.frame_age != null) info.push("frame " + cam.frame_age.toFixed(1) + " s");
+  }
+  if (cam.connected && cam.sensor_temperature != null) info.push(cam.sensor_temperature.toFixed(1) + " °C");
+  $("info").textContent = info.join(" · ");
+  $("info").style.display = info.length ? "" : "none";
+  $("drvMsg").textContent = cam.connected ? (cam.message || "") : "";
+
+  const cap = cam.capture || { state: "idle" };
+  const exposing = cap.state === "exposing";
+  $("camSnapshot").disabled = !cam.connected || exposing;
+  $("capAbort").style.display = exposing ? "" : "none";
+  $("capOvl").style.display = exposing ? "block" : "none";
+  if (exposing) {
+    const txt = cap.remaining > 0 ? "Exponiendo " + cap.exposure + " s · quedan " + cap.remaining.toFixed(1) + " s"
+                                  : "Descargando imagen…";
+    $("capOvl").textContent = "📸 " + txt; $("capMsg").textContent = txt; $("capMsg").classList.remove("err");
+  } else if (cap.state === "done") { $("capMsg").textContent = "Guardada: " + cap.file; $("capMsg").classList.remove("err"); }
+  else if (cap.state === "error") { $("capMsg").textContent = cap.error; $("capMsg").classList.add("err"); }
+
+  const tel = _tel = s.telescope;
+  const pos = tel.position, slewing = !!(pos && pos.slewing);
+  setBadge($("bTel"), !tel.connected ? "off" : slewing ? "busy" : "on",
+           "Telescopio: " + (!tel.connected ? "apagado" : slewing ? "moviendo" : "conectado"));
+  $("telConnect").innerHTML = tel.connected ? "&#9209;" : "&#9654;";
+  $("telConnect").title = tel.connected ? "Desconectar" : "Conectar";
+  $("telTrack").textContent = tel.tracking === "On" ? "ON" : "OFF";
+  $("telTrack").classList.toggle("active", tel.tracking === "On");
+  if (tel.rate && tel.rate[0] && document.activeElement !== $("rate")) $("rate").value = tel.rate[0];
+  document.querySelectorAll(".pad button[data-dir]").forEach(b =>
+    b.classList.toggle("moving", (tel.moving || []).includes(b.dataset.dir)));
+  $("cRa").textContent = pos ? pos.ra : "--";
+  $("cDec").textContent = pos ? pos.dec : "--";
+  $("cAlt").textContent = pos && pos.alt != null ? pos.alt.toFixed(1) + "°" : "--";
+  $("cAz").textContent = pos && pos.az != null ? pos.az.toFixed(1) + "°" : "--";
+  if (!$("telState").classList.contains("err"))
+    $("telState").textContent = !tel.connected ? "" : (slewing ? "Goto en curso… " : "") + (tel.message || "");
+
+  const rec = s.recording || {};
+  $("recStart").disabled = !!rec.recording || !cam.connected;
+  $("recStop").disabled = !rec.recording;
+  setBadge($("bRec"), rec.recording ? "off" : "", rec.recording ? "● Grabando · " + fmtDur(rec.duration) : "Grabación: inactiva");
+  if (rec.recording) $("recDur").textContent = fmtDur(rec.duration) + " · " + rec.frames + " frames" + (rec.fps ? " · " + rec.fps + " fps" : "");
+}
+
+// ---------------------------------------------------- canal de eventos (SSE)
+// Un único canal empuja estado, log y grabaciones; sustituye a los sondeos.
+async function connectEvents() {
+  try { await api("GET", "/api/camera/capture"); } catch (e) { if (/Token/.test(e.message)) return; }
+  const es = new EventSource("/api/events");
+  es.onopen = () => { _logPre.textContent = ""; };
+  es.addEventListener("status", e => applyStatus(JSON.parse(e.data)));
+  es.addEventListener("log", e => { JSON.parse(e.data).lines.forEach(appendLog); scrollLog(); });
+  es.addEventListener("recordings", e => renderRecordings(JSON.parse(e.data).files));
+  es.onerror = () => setBadge($("bIndi"), "off", "Web: reconectando…");
+}
+connectEvents();
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("es-ES"); }, 1000);
-poll(); loadDyn(); loadLogs(); loadRecordings(); loadDevices();
 </script>
 </body>
 </html>
