@@ -126,7 +126,7 @@ def _auto_detect_devices():
 
 threading.Thread(target=_auto_detect_devices, daemon=True, name="auto-detect").start()
 
-_PUBLIC_PATHS = {"/", "/api/login", "/favicon.ico"}
+_PUBLIC_PATHS = {"/", "/api/login", "/api/docs/", "/favicon.ico"}
 
 
 def _token_ok(token):
@@ -135,8 +135,13 @@ def _token_ok(token):
 
 @app.before_request
 def _check_token():
-    """Exige ``PISERVER_API_TOKEN`` (si está configurado) salvo en la página principal."""
-    if not config.API_TOKEN or request.path in _PUBLIC_PATHS:
+    """Exige ``PISERVER_API_TOKEN`` (si está configurado).
+
+    Quedan libres la página principal, la documentación y ``/static/``
+    (interfaz y Swagger, sin datos): la API, el video y las descargas no.
+    """
+    if not config.API_TOKEN or request.path in _PUBLIC_PATHS \
+            or request.path.startswith("/static/"):
         return None
     token = (request.headers.get("X-Api-Token") or request.args.get("token")
              or request.cookies.get("pitel_token"))

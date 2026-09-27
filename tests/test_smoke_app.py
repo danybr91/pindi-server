@@ -110,11 +110,25 @@ def main():
     resp.close()
     print("OK: /api/events")
 
+    # documentación Swagger: la página y todo lo que carga responden, y no usa
+    # SwaggerUIStandalonePreset sin cargar su script (dejaba la página en blanco)
+    import re
+    r = client.get("/api/docs/")
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    for ref in re.findall(r'(?:src|href|url:)\s*=?\s*"(/static/[^"]+)"', html):
+        assert client.get(ref).status_code == 200, ref
+    if "SwaggerUIStandalonePreset" in html:
+        assert "swagger-ui-standalone-preset.js" in html
+    print("OK: /api/docs/")
+
     # token de acceso
     import config
     config.API_TOKEN = "s3cret"
     try:
         assert client.get("/").status_code == 200
+        assert client.get("/api/docs/").status_code == 200
+        assert client.get("/static/openapi.json").status_code == 200
         assert client.get("/api/status").status_code == 401
         assert client.get("/stream/frame").status_code == 401
         assert client.get("/api/status", headers={"X-Api-Token": "s3cret"}).status_code == 200
