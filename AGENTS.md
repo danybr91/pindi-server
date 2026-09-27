@@ -45,6 +45,7 @@ desde otro directorio (`config.PROJECT_DIR`). Los tests añaden `src/` al path.
 | `src/static/css/app.css` | Estilos (tokens de color en `:root`, modo nocturno con filtro CSS). |
 | `src/static/js/*.js` | Módulos ES nativos. `main.js`: pestañas, grupos, SSE (`/api/events`) y reparto del estado; `camera.js`, `telescope.js`, `indi.js`: cada pestaña, con un `update(status)`; `video.js`: `<img>` + long-polling de `/stream/frame?next=1`, zoom, filtros, histograma; `log.js`; `util.js` (`api`, `act`, `store`). |
 | `static/docs.html` | Swagger UI para documentación de la API. |
+| `docs/` | `drivers.md` (fallos de drivers concretos y perfiles que los sortean) y capturas del README (`img/`). |
 
 ## Cómo ejecutar
 
@@ -152,7 +153,7 @@ ejecutables con asserts. Cada test imprime `OK: ...` al pasar.
   pasada si el driver deshace algo como efecto de otra propiedad.
 - `snapshot()` apunta las propiedades `rw` antes de exponer (`_writable_state`) y
   restaura las que el driver cambió (`_restore_changed`), excepto `_RESTORE_SKIP`.
-- Los fallos de drivers concretos se documentan en el README (con el perfil que
+- Los fallos de drivers concretos se documentan en `docs/drivers.md` (con el perfil que
   los sortea), no se parchean en el código.
 
 ### TelescopeController (telescope.py)

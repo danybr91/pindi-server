@@ -1,0 +1,44 @@
+# Notas de drivers INDI
+
+Pi-Telescope solo usa propiedades INDI estándar y no contiene código para
+ningún driver concreto. Cuando un driver necesita ajustes propios, o tiene un
+fallo conocido, se sortea con los **perfiles de vídeo y captura** y se anota
+aquí.
+
+## Perfiles de vídeo y captura
+
+En la pestaña **INDI**, con la cámara activa seleccionada, cada propiedad
+escribible tiene dos botones:
+
+- **vídeo**: guarda sus valores actuales en el perfil de vídeo. Se aplican al
+  arrancar el stream.
+- **captura**: guarda sus valores actuales en el perfil de captura. Se aplican
+  antes de cada instantánea.
+
+Los perfiles se guardan por dispositivo en `data/settings.json`. Tras una
+instantánea, la app restaura cualquier propiedad que el driver haya cambiado
+al exponer. Si el driver se cae y indiserver lo relanza, la cámara se reconecta
+sola.
+
+## `indi_v4l2_ccd` 1.9.9 (webcams UVC)
+
+Fallos conocidos:
+
+- No da frames en YUYV y se cuelga al exponer en Motion-JPEG.
+- Al cambiar de formato resetea la resolución.
+- No informa del modo de exposición automática.
+- Si se conecta cualquier otro cliente INDI mientras emite vídeo, el driver se
+  cae. La app lo reconecta sola.
+- El primer arranque del vídeo tras una exposición no da frames. El watchdog
+  reinicia el stream a los pocos segundos.
+- En Motion-JPEG ignora el recorte del stream (`CCD_STREAM_FRAME`): envía el
+  JPEG de la cámara tal cual. Para ganar fps, elige una resolución menor en
+  `V4L2_SIZE_DISCRETE`.
+
+Perfil que funciona con una webcam UVC a 1280x720:
+
+| Propiedad | vídeo | captura |
+|---|---|---|
+| `V4L2_FORMAT` (Capture Format) | Motion-JPEG | YUYV 4:2:2 |
+| `V4L2_SIZE_DISCRETE` | 1280x720 | 1280x720 |
+| `MENU002` (Auto Exposure) | Aperture Priority Mode | — |
