@@ -192,6 +192,9 @@ _WATCHDOG_INTERVAL = 2.0
 _WATCHDOG_MAX_RESTARTS = 5
 """int: Máximo de reinicios automáticos del watchdog."""
 
+_RECONNECT_BACKOFF = 10.0
+"""float: Segundos entre intentos de reconexión automática tras una caída."""
+
 _OP_TIMEOUT = 15.0
 """float: Segundos que una operación espera a que termine otra antes de
 fallar con "Cámara ocupada"."""
@@ -366,6 +369,8 @@ class CameraController:
         self.streaming = False
         self._stream_requested = False
         self.connected = False
+        self._want_connected = False
+        self._reconnect_at = 0.0
         self.last_error = ""
         self._watchdog_stop = threading.Event()
         self._watchdog_restarts = 0
@@ -483,6 +488,8 @@ class CameraController:
             self.connected = prop.switch(CONNECT_ELEM)
             if self.connected and not was:
                 self._enable_blobs()
+            elif not self.connected:
+                self.streaming = False
         elif prop.name == STREAMING:
             was = self.streaming
             self.streaming = prop.switch(STREAM_ON_ELEM)
@@ -605,6 +612,7 @@ class CameraController:
                 self.last_error = "No se pudo conectar la cámara"
                 raise CameraError(self.last_error)
         self.connected = True
+        self._want_connected = True
         self.last_error = ""
         self._raise_fps_limit()
         self._enable_blobs()
@@ -629,6 +637,7 @@ class CameraController:
         >>> cam.connected
         False
         """
+        self._want_connected = False
         self.stop_stream()
         self.connected = False
         prop = self.indi.get_property(self.device, CONNECTION)
@@ -682,6 +691,9 @@ class CameraController:
         para no generarlogs excesivos.
         """
         while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL):
+            if self._want_connected and not self.connected:
+                self._auto_reconnect()
+                continue
             if not self._stream_requested or not self.connected:
                 self._watchdog_restarts = 0
                 continue
@@ -711,6 +723,29 @@ class CameraController:
                     logger.exception("No se pudo reiniciar el stream")
                 finally:
                     self._op_lock.release()
+
+    def _auto_reconnect(self):
+        """Reconecta la cámara si se desconectó sin pedirlo el usuario.
+
+        ``indi_v4l2_ccd`` 1.9.9 se cae (y indiserver lo relanza
+        desconectado) cuando otro cliente INDI se conecta mientras emite
+        video. Se reintenta cada ``_RECONNECT_BACKOFF`` segundos.
+        """
+        if time.time() < self._reconnect_at:
+            return
+        if self.indi.get_property(self.device, CONNECTION) is None:
+            return
+        if not self._op_lock.acquire(blocking=False):
+            return
+        try:
+            logger.warning("La cámara se desconectó sola (¿driver reiniciado?); reconectando")
+            self.connect(timeout=10)
+            self._reconnect_at = 0.0
+        except Exception as exc:
+            self._reconnect_at = time.time() + _RECONNECT_BACKOFF
+            logger.warning("Reconexión automática fallida: %s", exc)
+        finally:
+            self._op_lock.release()
 
     @_exclusive
     def ensure_stream(self):

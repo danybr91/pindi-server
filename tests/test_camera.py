@@ -238,9 +238,22 @@ def main():
     assert v4l.props["Image Adjustments"].value("CTRL02") == 32.0
     print("OK: la instantánea restaura la exposición de la webcam")
 
+    # --- el driver se cae (se desconecta solo): el watchdog reconecta ---------
+    camera._WATCHDOG_INTERVAL = 0.1
+    cam._watchdog_stop.set(); cam._watchdog_thread.join(1)
+    cam._start_watchdog()
+    n = len(indi.sent)
+    indi._set("switch", "CONNECTION", {"DISCONNECT": "On"})  # como si el driver se reiniciara
+    assert not cam.connected and not cam.streaming
+    assert _wait(lambda: cam.connected, 3), "no se reconectó"
+    assert ("switch", DEV, "CONNECTION", {"CONNECT": "On"}) in indi.sent[n:]
+    print("OK: reconexión automática tras caída del driver")
+
     # --- desconectar a propósito no reconecta -----------------------------------
     cam.disconnect()
     assert ("switch", DEV, "CONNECTION", {"DISCONNECT": "On"}) in indi.sent
+    time.sleep(0.5)
+    assert not cam.connected, "no debe reconectar tras disconnect()"
     print("OK: todos los tests de la cámara")
 
 
