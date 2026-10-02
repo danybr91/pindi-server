@@ -1,5 +1,8 @@
 # Pi-Telescope
 
+> [!NOTE]
+> **Desarrollo asistido por IA:** en el desarrollo de esta aplicación se han utilizado herramientas de inteligencia artificial como apoyo.
+
 Interfaz web para manejar una **cámara astronómica** y una **montura de
 telescopio** desde el navegador del ordenador, la tablet o el móvil. Todo el
 control pasa por un servidor [INDI](https://indilib.org), el estándar libre de
