@@ -1,7 +1,16 @@
 # Pi-Telescope
 
 > [!NOTE]
-> **Desarrollo asistido por IA:** en el desarrollo de esta aplicación se han utilizado herramientas de inteligencia artificial como apoyo.
+> **Desarrollo asistido por IA:** en el desarrollo de esta aplicación se han utilizado herramientas de inteligencia artificial como apoyo. Peso estimado de cada autor por área:
+
+| Área | Desarrollador | Claude Opus 5.5 | Big Pickle |
+|------|-----:|-----:|-----:|
+| Requisitos e ideas de producto | 65 % | 25 % | 10 % |
+| Diagnóstico de problemas | 20 % | 45 % | 35 % |
+| Decisiones de diseño | 40 % | 35 % | 25 % |
+| Código escrito | 0 % | 47 % | 53 % |
+| Pruebas y detección de fallos | 45 % | 35 % | 20 % |
+| Control del proceso (plan, commits, alcance) | 60 % | 25 % | 15 % |
 
 Interfaz web para manejar una **cámara astronómica** y una **montura de
 telescopio** desde el navegador del ordenador, la tablet o el móvil. Todo el
