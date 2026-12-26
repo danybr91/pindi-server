@@ -1,6 +1,9 @@
 # Pi-Telescope
 
 > [!NOTE]
+> **Trabajo en progreso:** esta aplicación aún puede tener funciones que no están probadas o son experimentales.
+
+> [!NOTE]
 > **Desarrollo asistido por IA:** en el desarrollo de esta aplicación se han utilizado herramientas de inteligencia artificial como apoyo. Peso estimado de cada autor por área:
 
 | Área | Desarrollador | Claude Opus 5.5 | Big Pickle |
