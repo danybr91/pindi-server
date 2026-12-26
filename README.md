@@ -6,14 +6,14 @@
 > [!NOTE]
 > **Desarrollo asistido por IA:** en el desarrollo de esta aplicación se han utilizado herramientas de inteligencia artificial como apoyo. Peso estimado de cada autor por área:
 
-| Área | Desarrollador | Claude Opus 5.5 | Big Pickle |
-|------|-----:|-----:|-----:|
-| Requisitos e ideas de producto | 65 % | 25 % | 10 % |
-| Diagnóstico de problemas | 20 % | 45 % | 35 % |
-| Decisiones de diseño | 40 % | 35 % | 25 % |
-| Código escrito | 0 % | 47 % | 53 % |
-| Pruebas y detección de fallos | 45 % | 35 % | 20 % |
-| Control del proceso (plan, commits, alcance) | 60 % | 25 % | 15 % |
+| Área | Desarrollador | Claude Opus 5.5 | Claude Opus 5.6 | Big Pickle |
+|------|-----:|-----:|-----:|-----:|
+| Requisitos e ideas de producto | 65 % | 25 % | 0 % | 10 % |
+| Diagnóstico de problemas | 20 % | 45 % | 0 % | 35 % |
+| Decisiones de diseño | 40 % | 35 % | 0 % | 25 % |
+| Código escrito | 0 % | 47 % | 0 % | 53 % |
+| Pruebas y detección de fallos | 45 % | 35 % | 0 % | 20 % |
+| Control del proceso (plan, commits, alcance) | 60 % | 25 % | 0 % | 15 % |
 
 Interfaz web para manejar una **cámara astronómica** y una **montura de
 telescopio** desde el navegador del ordenador, la tablet o el móvil. Todo el
@@ -163,21 +163,6 @@ cámara; Ekos hace lo mismo) y el deslizador solo la aplica al soltarlo. Si tu
 driver tiene un control de exposición que se aplica al momento (en ZWO,
 `CCD_CONTROLS` → `Exposure`), márcalo con ☀ en la pestaña INDI: el deslizador
 lo moverá en vivo, sin cortar el vídeo.
-
-## Divulgación
-
-![Página para el público: vídeo y ficha del objeto](docs/img/ver.png)
-
-El enlace **👁 Público** de la cabecera abre `http://<ip>:8080/ver`: el vídeo a
-pantalla completa, sin controles, con la ficha del objeto del último goto
-(tamaño aparente, fase, distancia y cuánto tarda su luz en llegar). Sirve para
-un proyector o para que el público lo siga en su móvil; la cabecera cuenta
-cuántas personas lo están viendo. El botón ✦ de esa página apila el vídeo para
-enseñar objetos débiles.
-
-Para que el público solo pueda mirar, define un token de operador
-(`PISERVER_API_TOKEN`) y abre la vista pública con `PISERVER_PUBLIC_VIEW=1`:
-sin el token nadie puede mover la montura ni cambiar la cámara.
 
 ## Configuración
 
